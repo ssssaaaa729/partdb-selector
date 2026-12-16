@@ -1,0 +1,19 @@
+{
+  "@context": "/api/contexts/Parameter",
+  "@id": "/api/parameters/1",
+  "@type": "Parameter",
+  "symbol": "GBW",
+  "unit": "MHz",
+  "value_text": "",
+  "group": "",
+  "element": {
+    "@id": "/api/categories/2",
+    "@type": "Category",
+    "name": "运算放大器",
+    "id": 2,
+    "full_path": "模拟与信号处理 → 运算放大器"
+  },
+  "name": "增益带宽积",
+  "id": 1,
+  "formatted": ""
+}

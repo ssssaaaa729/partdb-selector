@@ -1,0 +1,139 @@
+{
+  "@context": "/api/contexts/Footprint",
+  "@id": "/api/footprints",
+  "@type": "hydra:Collection",
+  "hydra:totalItems": 50,
+  "hydra:member": [
+    {
+      "@id": "/api/footprints/1",
+      "@type": "Footprint",
+      "comment": "",
+      "attachments": [],
+      "parameters": [],
+      "addedDate": "2026-12-15T13:41:23+00:00",
+      "lastModified": "2026-12-15T13:41:23+00:00",
+      "eda_info": [],
+      "name": "THT（直插）",
+      "id": 1,
+      "full_path": "THT（直插）"
+    },
+    {
+      "@id": "/api/footprints/2",
+      "@type": "Footprint",
+      "parent": "/api/footprints/1",
+      "comment": "通用通孔安装封装，引脚穿过PCB后焊接，适用于普通直插电阻、电容、电感等器件。不限定引脚排列及间距。",
+      "attachments": [],
+      "parameters": [],
+      "addedDate": "2026-12-15T13:41:23+00:00",
+      "lastModified": "2026-12-15T13:45:50+00:00",
+      "eda_info": [],
+      "name": "THT-通用直插",
+      "id": 2,
+      "full_path": "THT（直插） → THT-通用直插"
+    }
+  ],
+  "hydra:view": {
+    "@id": "/api/footprints?itemsPerPage=2&page=1",
+    "@type": "hydra:PartialCollectionView",
+    "hydra:first": "/api/footprints?itemsPerPage=2&page=1",
+    "hydra:last": "/api/footprints?itemsPerPage=2&page=25",
+    "hydra:next": "/api/footprints?itemsPerPage=2&page=2"
+  },
+  "hydra:search": {
+    "@type": "hydra:IriTemplate",
+    "hydra:template": "/api/footprints{?properties[],name,comment,addedDate[before],addedDate[strictly_before],addedDate[after],addedDate[strictly_after],lastModified[before],lastModified[strictly_before],lastModified[after],lastModified[strictly_after],order[name],order[id],order[addedDate],order[lastModified]}",
+    "hydra:variableRepresentation": "BasicRepresentation",
+    "hydra:mapping": [
+      {
+        "@type": "IriTemplateMapping",
+        "variable": "properties[]",
+        "property": null,
+        "required": false
+      },
+      {
+        "@type": "IriTemplateMapping",
+        "variable": "name",
+        "property": "name",
+        "required": false
+      },
+      {
+        "@type": "IriTemplateMapping",
+        "variable": "comment",
+        "property": "comment",
+        "required": false
+      },
+      {
+        "@type": "IriTemplateMapping",
+        "variable": "addedDate[before]",
+        "property": "addedDate",
+        "required": false
+      },
+      {
+        "@type": "IriTemplateMapping",
+        "variable": "addedDate[strictly_before]",
+        "property": "addedDate",
+        "required": false
+      },
+      {
+        "@type": "IriTemplateMapping",
+        "variable": "addedDate[after]",
+        "property": "addedDate",
+        "required": false
+      },
+      {
+        "@type": "IriTemplateMapping",
+        "variable": "addedDate[strictly_after]",
+        "property": "addedDate",
+        "required": false
+      },
+      {
+        "@type": "IriTemplateMapping",
+        "variable": "lastModified[before]",
+        "property": "lastModified",
+        "required": false
+      },
+      {
+        "@type": "IriTemplateMapping",
+        "variable": "lastModified[strictly_before]",
+        "property": "lastModified",
+        "required": false
+      },
+      {
+        "@type": "IriTemplateMapping",
+        "variable": "lastModified[after]",
+        "property": "lastModified",
+        "required": false
+      },
+      {
+        "@type": "IriTemplateMapping",
+        "variable": "lastModified[strictly_after]",
+        "property": "lastModified",
+        "required": false
+      },
+      {
+        "@type": "IriTemplateMapping",
+        "variable": "order[name]",
+        "property": "name",
+        "required": false
+      },
+      {
+        "@type": "IriTemplateMapping",
+        "variable": "order[id]",
+        "property": "id",
+        "required": false
+      },
+      {
+        "@type": "IriTemplateMapping",
+        "variable": "order[addedDate]",
+        "property": "addedDate",
+        "required": false
+      },
+      {
+        "@type": "IriTemplateMapping",
+        "variable": "order[lastModified]",
+        "property": "lastModified",
+        "required": false
+      }
+    ]
+  }
+}

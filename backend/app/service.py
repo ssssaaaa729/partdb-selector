@@ -1,0 +1,502 @@
+from __future__ import annotations
+
+import asyncio
+import json
+import time
+from collections import defaultdict
+from dataclasses import replace
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+from .adapter import (
+    PartRecord,
+    ParameterValue,
+    Snapshot,
+    build_snapshot,
+    collect_missing_parameter_ids,
+    is_stock_parameter,
+    load_rules,
+)
+from .config import Settings
+from .errors import ResourceNotFound, UpstreamError
+from .models import (
+    CategoryCounts,
+    CategoryNode,
+    CategoryRef,
+    DatasheetLink,
+    FilterOption,
+    FilterSpec,
+    FiltersResponse,
+    FootprintRef,
+    LocationStock,
+    MetaResponse,
+    ParameterView,
+    PartDetail,
+    PartSummary,
+    SearchRequest,
+    SearchResponse,
+)
+from .partdb import PartDBClient
+
+DEMO_CATALOG_PATH = Path(__file__).resolve().parent / "data" / "demo_catalog.json"
+
+
+class CatalogService:
+    """Builds a normalized, cached read-only snapshot from Part-DB.
+
+    The service never writes to Part-DB. It filters, normalizes and paginates
+    data itself so that the browser-facing API only returns whitelisted fields.
+    """
+
+    def __init__(self, settings: Settings, client: PartDBClient | None = None) -> None:
+        self.settings = settings
+        self.client = client
+        self.rules = load_rules()
+        self._snapshot: Snapshot | None = None
+        self._expires_at = 0.0
+        self._refresh_task: asyncio.Task[None] | None = None
+        self._last_refresh_error = False
+
+    async def aclose(self) -> None:
+        if self._refresh_task is not None and not self._refresh_task.done():
+            self._refresh_task.cancel()
+            try:
+                await self._refresh_task
+            except asyncio.CancelledError:
+                pass
+        if self.client is not None:
+            await self.client.aclose()
+
+    def _load_demo_raw(self) -> dict[str, Any]:
+        return json.loads(DEMO_CATALOG_PATH.read_text(encoding="utf-8"))
+
+    async def _fetch_parameters(self, ids: list[int]) -> tuple[dict[int, dict[str, Any]], list[str]]:
+        if self.client is None or not ids:
+            return {}, []
+        semaphore = asyncio.Semaphore(self.settings.upstream_concurrency)
+        warnings: list[str] = []
+
+        async def fetch_one(pid: int) -> tuple[int, dict[str, Any] | None]:
+            async with semaphore:
+                try:
+                    return pid, await self.client.get_parameter(pid)
+                except UpstreamError as exc:
+                    if exc.code == "upstream_unauthorized":
+                        raise
+                    if exc.code != "not_found":
+                        warnings.append(f"读取参数 {pid} 失败")
+                    return pid, None
+
+        results = await asyncio.gather(*(fetch_one(pid) for pid in ids))
+        param_map = {pid: data for pid, data in results if data is not None}
+        failed = len(ids) - len(param_map)
+        if failed:
+            warnings.append(f"有 {failed} 个参数定义未能读取，相关字段可能为空")
+        return param_map, warnings
+
+    async def _build_live_snapshot(self) -> Snapshot:
+        if self.client is None:
+            raise RuntimeError("Part-DB 客户端未初始化")
+        loaded_at = datetime.now(timezone.utc)
+        raw_categories, raw_footprints, raw_parts, raw_storage_locations, info = await asyncio.gather(
+            self.client.get_collection("/api/categories"),
+            self.client.get_collection("/api/footprints"),
+            self.client.get_collection("/api/parts"),
+            self.client.get_collection("/api/storage_locations"),
+            self.client.get_info(),
+        )
+        parameter_ids = collect_missing_parameter_ids(raw_categories, raw_parts)
+        param_map, warnings = await self._fetch_parameters(parameter_ids)
+        return build_snapshot(
+            raw_categories=raw_categories,
+            raw_footprints=raw_footprints,
+            raw_parts=raw_parts,
+            raw_storage_locations=raw_storage_locations,
+            param_map=param_map,
+            rules=self.rules,
+            loaded_at=loaded_at,
+            demo=False,
+            partdb_version=str(info.get("version") or ""),
+            warnings=warnings,
+            public_base_url=self.settings.public_base_url,
+        )
+
+    def _build_demo_snapshot(self) -> Snapshot:
+        raw = self._load_demo_raw()
+        return build_snapshot(
+            raw_categories=raw.get("categories", []),
+            raw_footprints=raw.get("footprints", []),
+            raw_parts=raw.get("parts", []),
+            raw_storage_locations=raw.get("storage_locations", []),
+            param_map={},
+            rules=self.rules,
+            loaded_at=datetime.now(timezone.utc),
+            demo=True,
+            partdb_version="demo",
+            warnings=["当前显示的是演示数据，不代表实验室真实库存。"],
+            public_base_url=self.settings.public_base_url,
+        )
+
+    async def _load_snapshot(self) -> Snapshot:
+        if self.settings.demo_mode:
+            return self._build_demo_snapshot()
+        return await self._build_live_snapshot()
+
+    def start(self) -> None:
+        """Begin warming the shared catalog without delaying application startup."""
+        self._ensure_refresh()
+
+    def _ensure_refresh(self) -> None:
+        if self._refresh_task is None or self._refresh_task.done():
+            self._refresh_task = asyncio.create_task(self._refresh_loop())
+
+    async def _refresh_loop(self) -> None:
+        while True:
+            try:
+                snapshot = await self._load_snapshot()
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                self._last_refresh_error = True
+                # Keep the service available and retry in the background.
+                await asyncio.sleep(15)
+                continue
+            # A single reference swap keeps every endpoint on the same generation.
+            self._snapshot = snapshot
+            self._expires_at = time.monotonic() + self.settings.cache_ttl_seconds
+            self._last_refresh_error = False
+            return
+
+    async def get_snapshot(self, *, force: bool = False) -> Snapshot:
+        now = time.monotonic()
+        if self._snapshot is None:
+            self._ensure_refresh()
+            raise UpstreamError("catalog_unavailable", "目录数据暂不可用，正在加载，请稍后重试")
+        if force or now >= self._expires_at:
+            self._ensure_refresh()
+        if now >= self._expires_at or self._last_refresh_error:
+            return replace(self._snapshot, stale=True)
+        return self._snapshot
+
+    @staticmethod
+    def _iso(dt: datetime) -> str:
+        return dt.astimezone(timezone.utc).isoformat()
+
+    def _summary_fields(self, record: PartRecord) -> dict[str, Any]:
+        category = None
+        if record.category_id is not None:
+            category = CategoryRef(
+                id=record.category_id,
+                name=record.category_name or "未命名类别",
+                full_path=record.category_path or record.category_name or "",
+            )
+        footprint = None
+        if record.footprint_id is not None:
+            footprint = FootprintRef(
+                id=record.footprint_id,
+                name=record.footprint_name or "未命名封装",
+                full_path=record.footprint_path or record.footprint_name or "",
+            )
+        core_parameters = [
+            self._parameter_view(param)
+            for param in record.parameters
+            if not is_stock_parameter(param.name, param.symbol, self.rules) and param.display
+        ][: self.rules.core_parameter_limit]
+        return {
+            "id": record.id,
+            "name": record.name,
+            "mpn": record.mpn,
+            "description": record.description,
+            "manufacturer": record.manufacturer_name,
+            "category": category,
+            "footprint": footprint,
+            "stock": record.stock,
+            "stock_source": record.stock_source,
+            "locations": [
+                LocationStock(
+                    location=item.location,
+                    amount=item.amount,
+                    origin=item.origin,  # type: ignore[arg-type]
+                    instock_unknown=item.instock_unknown,
+                )
+                for item in record.locations
+            ],
+            "core_parameters": core_parameters,
+            "datasheet_links": [DatasheetLink(**link) for link in record.datasheet_links],
+            "partdb_url": record.partdb_url,
+            "updated_at": record.updated_at,
+        }
+
+    @staticmethod
+    def _parameter_view(param: ParameterValue) -> ParameterView:
+        return ParameterView(
+            id=param.id,
+            name=param.name,
+            symbol=param.symbol,
+            unit=param.unit,
+            value_text=param.value_text,
+            value_typ=param.value_typ,
+            value_min=param.value_min,
+            value_max=param.value_max,
+            group=param.group,
+            display=param.display,
+        )
+
+    async def meta(self) -> MetaResponse:
+        snapshot = self._snapshot
+        available = snapshot is not None
+        expired = available and time.monotonic() >= self._expires_at
+        return MetaResponse(
+            site_title=self.settings.site_name,
+            demo_mode=bool(snapshot and snapshot.demo),
+            partdb_version=snapshot.partdb_version if snapshot else None,
+            source_loaded_at=self._iso(snapshot.loaded_at) if snapshot else None,
+            stale=bool(available and (expired or self._last_refresh_error)),
+            refreshing=bool(self._refresh_task and not self._refresh_task.done()),
+            available=available,
+            counts=CategoryCounts(
+                parts=len(snapshot.parts) if snapshot else 0,
+                categories=len(snapshot.categories) if snapshot else 0,
+                footprints=len(snapshot.footprints) if snapshot else 0,
+            ),
+            partdb_public_url=self.settings.public_base_url,
+            compare_limit=self.rules.compare_limit,
+        )
+
+    async def categories(self) -> list[CategoryNode]:
+        snapshot = await self.get_snapshot()
+        return [CategoryNode(**node) for node in snapshot.tree]
+
+    async def footprints(self) -> list[FootprintRef]:
+        snapshot = await self.get_snapshot()
+        return [
+            FootprintRef(
+                id=node["id"],
+                name=node["name"],
+                full_path=node["full_path"],
+                parent_id=node.get("parent_id"),
+            )
+            for node in snapshot.footprints
+        ]
+
+    def _part_subset(self, snapshot: Snapshot, category_id: int | None) -> list[PartRecord]:
+        if category_id is None:
+            return list(snapshot.parts)
+        if category_id not in snapshot.category_subtree:
+            raise ResourceNotFound("分类不存在")
+        allowed = set(snapshot.category_subtree[category_id])
+        return [part for part in snapshot.parts if part.category_id in allowed]
+
+    @staticmethod
+    def _value_filter(instances: list[ParameterValue], criterion_name: str, criterion: Any) -> bool:
+        if not instances:
+            return False
+        for param in instances:
+            if param.name != criterion_name:
+                continue
+            ok = True
+            if criterion.values:
+                allowed = {str(value).casefold() for value in criterion.values}
+                if (param.display or "").casefold() not in allowed and (param.value_text or "").casefold() not in allowed:
+                    ok = False
+            if ok and criterion.text:
+                needle = criterion.text.casefold()
+                if needle not in (param.display or "").casefold() and needle not in (param.value_text or "").casefold():
+                    ok = False
+            if ok and (criterion.min is not None or criterion.max is not None):
+                if param.numeric is None:
+                    ok = False
+                else:
+                    if criterion.min is not None and param.numeric < criterion.min:
+                        ok = False
+                    if criterion.max is not None and param.numeric > criterion.max:
+                        ok = False
+            if ok:
+                return True
+        return False
+
+    @staticmethod
+    def _haystack(part: PartRecord) -> str:
+        return " ".join(
+            [
+                part.name,
+                part.mpn,
+                part.description,
+                part.manufacturer_name or "",
+                part.category_name or "",
+                " ".join(part.location_notes),
+            ]
+        ).casefold()
+
+    async def search(self, request: SearchRequest) -> SearchResponse:
+        snapshot = await self.get_snapshot()
+        if request.category_id is not None and request.category_id not in snapshot.category_subtree:
+            raise ResourceNotFound("分类不存在")
+        category_ids = set(snapshot.category_subtree[request.category_id]) if request.category_id is not None else None
+
+        tokens = [token.casefold() for token in request.q.split() if token.strip()]
+        filters_by_name: dict[str, list[Any]] = defaultdict(list)
+        for criterion in request.filters:
+            filters_by_name[criterion.name].append(criterion)
+
+        part_instances: dict[int, dict[str, list[ParameterValue]]] = {}
+        for part in snapshot.parts:
+            grouped: dict[str, list[ParameterValue]] = defaultdict(list)
+            for param in part.parameters:
+                grouped[param.name].append(param)
+            part_instances[part.id] = grouped
+
+        results: list[PartRecord] = []
+        for part in snapshot.parts:
+            if category_ids is not None and part.category_id not in category_ids:
+                continue
+            if request.footprint_id is not None and part.footprint_id != request.footprint_id:
+                continue
+            if request.in_stock_only and part.stock <= 0:
+                continue
+            if tokens:
+                haystack = self._haystack(part)
+                if not all(token in haystack for token in tokens):
+                    continue
+            if filters_by_name:
+                grouped = part_instances[part.id]
+                if not all(
+                    any(self._value_filter(grouped.get(name, []), name, criterion) for criterion in criteria)
+                    for name, criteria in filters_by_name.items()
+                ):
+                    continue
+            results.append(part)
+
+        if request.sort == "stock_desc":
+            results.sort(key=lambda part: (-part.stock, part.name.casefold(), part.id))
+        elif request.sort == "stock_asc":
+            results.sort(key=lambda part: (part.stock, part.name.casefold(), part.id))
+        elif request.sort == "updated_desc":
+            results.sort(key=lambda part: (part.updated_at or "", part.name.casefold(), part.id), reverse=True)
+        else:
+            results.sort(key=lambda part: (part.name.casefold(), part.id))
+
+        total = len(results)
+        page_size = min(max(request.page_size, 1), self.settings.page_size_max)
+        page = max(request.page, 1)
+        start = (page - 1) * page_size
+        page_parts = results[start : start + page_size]
+        return SearchResponse(
+            items=[PartSummary(**self._summary_fields(part)) for part in page_parts],
+            total=total,
+            page=page,
+            page_size=page_size,
+            stale=snapshot.stale,
+            source_loaded_at=self._iso(snapshot.loaded_at),
+            warnings=snapshot.warnings,
+        )
+
+    async def part_detail(self, part_id: int) -> PartDetail:
+        snapshot = await self.get_snapshot()
+        record = next((part for part in snapshot.parts if part.id == part_id), None)
+        if record is None:
+            # Do not force a full upstream refresh for every unknown id. A newly
+            # added part becomes visible after the normal cache TTL expires.
+            raise ResourceNotFound("未找到该器件")
+
+        fields = self._summary_fields(record)
+        fields.update(
+            {
+                "parameters": [self._parameter_view(param) for param in record.parameters],
+                "stock_by_location": [
+                    LocationStock(
+                        location=item.location,
+                        amount=item.amount,
+                        origin=item.origin,  # type: ignore[arg-type]
+                        instock_unknown=item.instock_unknown,
+                    )
+                    for item in (record.stock_by_location or record.locations)
+                ],
+                "location_notes": record.location_notes,
+                "manufacturer_url": record.manufacturer_url,
+            }
+        )
+        return PartDetail(**fields)
+
+    async def filters(self, category_id: int) -> FiltersResponse:
+        snapshot = await self.get_snapshot()
+        if category_id not in snapshot.category_subtree:
+            raise ResourceNotFound("分类不存在")
+        cat_ids = set(snapshot.category_subtree[category_id])
+        parts = self._part_subset(snapshot, category_id)
+
+        defs_by_name: dict[str, dict[str, Any]] = {}
+        order: list[str] = []
+        for cid in snapshot.category_subtree[category_id]:
+            for definition in snapshot.category_params.get(cid, []):
+                if is_stock_parameter(definition.get("name"), definition.get("symbol"), self.rules):
+                    continue
+                name = str(definition.get("name") or "").strip()
+                if not name:
+                    continue
+                if name not in defs_by_name:
+                    defs_by_name[name] = dict(definition)
+                    order.append(name)
+
+        instances: dict[str, list[ParameterValue]] = defaultdict(list)
+        extra_names: set[str] = set()
+        for part in parts:
+            for param in part.parameters:
+                if is_stock_parameter(param.name, param.symbol, self.rules):
+                    continue
+                if param.name in defs_by_name:
+                    instances[param.name].append(param)
+                else:
+                    extra_names.add(param.name)
+                    instances[param.name].append(param)
+        order.extend(sorted(extra_names))
+
+        specs: list[FilterSpec] = []
+        for name in order:
+            definition = defs_by_name.get(name, {})
+            values = instances.get(name, [])
+            unit = definition.get("unit") or next((p.unit for p in values if p.unit), None)
+            symbol = definition.get("symbol") or next((p.symbol for p in values if p.symbol), None)
+            distinct = sorted({p.display for p in values if p.display}, key=lambda value: value.casefold())
+            numeric_values = [p.numeric for p in values if p.numeric is not None]
+
+            if name.casefold() in self.rules.enum_parameter_names:
+                kind = "enum"
+            elif numeric_values:
+                kind = "range"
+            elif distinct and len(distinct) <= self.rules.enum_max_distinct:
+                kind = "enum"
+            elif unit or symbol:
+                kind = "range" if not values else "text"
+            else:
+                kind = "text"
+
+            options: list[FilterOption] = []
+            if kind == "enum":
+                counts: dict[str, int] = defaultdict(int)
+                for part in parts:
+                    seen_values: set[str] = set()
+                    for param in part.parameters:
+                        if param.name != name or not param.display:
+                            continue
+                        if param.display not in seen_values:
+                            counts[param.display] += 1
+                            seen_values.add(param.display)
+                options = [
+                    FilterOption(value=value, label=value, count=count)
+                    for value, count in sorted(counts.items(), key=lambda item: (-item[1], item[0].casefold()))
+                ]
+
+            specs.append(
+                FilterSpec(
+                    name=name,
+                    symbol=symbol,
+                    unit=unit,
+                    type=kind,  # type: ignore[arg-type]
+                    options=options,
+                    min=min(numeric_values) if numeric_values else None,
+                    max=max(numeric_values) if numeric_values else None,
+                )
+            )
+        return FiltersResponse(category_id=category_id, parameters=specs)

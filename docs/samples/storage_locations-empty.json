@@ -1,0 +1,108 @@
+{
+  "@context": "/api/contexts/StorageLocation",
+  "@id": "/api/storage_locations",
+  "@type": "hydra:Collection",
+  "hydra:totalItems": 0,
+  "hydra:member": [],
+  "hydra:view": {
+    "@id": "/api/storage_locations?itemsPerPage=2",
+    "@type": "hydra:PartialCollectionView"
+  },
+  "hydra:search": {
+    "@type": "hydra:IriTemplate",
+    "hydra:template": "/api/storage_locations{?properties[],name,comment,addedDate[before],addedDate[strictly_before],addedDate[after],addedDate[strictly_after],lastModified[before],lastModified[strictly_before],lastModified[after],lastModified[strictly_after],order[name],order[id],order[addedDate],order[lastModified]}",
+    "hydra:variableRepresentation": "BasicRepresentation",
+    "hydra:mapping": [
+      {
+        "@type": "IriTemplateMapping",
+        "variable": "properties[]",
+        "property": null,
+        "required": false
+      },
+      {
+        "@type": "IriTemplateMapping",
+        "variable": "name",
+        "property": "name",
+        "required": false
+      },
+      {
+        "@type": "IriTemplateMapping",
+        "variable": "comment",
+        "property": "comment",
+        "required": false
+      },
+      {
+        "@type": "IriTemplateMapping",
+        "variable": "addedDate[before]",
+        "property": "addedDate",
+        "required": false
+      },
+      {
+        "@type": "IriTemplateMapping",
+        "variable": "addedDate[strictly_before]",
+        "property": "addedDate",
+        "required": false
+      },
+      {
+        "@type": "IriTemplateMapping",
+        "variable": "addedDate[after]",
+        "property": "addedDate",
+        "required": false
+      },
+      {
+        "@type": "IriTemplateMapping",
+        "variable": "addedDate[strictly_after]",
+        "property": "addedDate",
+        "required": false
+      },
+      {
+        "@type": "IriTemplateMapping",
+        "variable": "lastModified[before]",
+        "property": "lastModified",
+        "required": false
+      },
+      {
+        "@type": "IriTemplateMapping",
+        "variable": "lastModified[strictly_before]",
+        "property": "lastModified",
+        "required": false
+      },
+      {
+        "@type": "IriTemplateMapping",
+        "variable": "lastModified[after]",
+        "property": "lastModified",
+        "required": false
+      },
+      {
+        "@type": "IriTemplateMapping",
+        "variable": "lastModified[strictly_after]",
+        "property": "lastModified",
+        "required": false
+      },
+      {
+        "@type": "IriTemplateMapping",
+        "variable": "order[name]",
+        "property": "name",
+        "required": false
+      },
+      {
+        "@type": "IriTemplateMapping",
+        "variable": "order[id]",
+        "property": "id",
+        "required": false
+      },
+      {
+        "@type": "IriTemplateMapping",
+        "variable": "order[addedDate]",
+        "property": "addedDate",
+        "required": false
+      },
+      {
+        "@type": "IriTemplateMapping",
+        "variable": "order[lastModified]",
+        "property": "lastModified",
+        "required": false
+      }
+    ]
+  }
+}

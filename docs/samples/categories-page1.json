@@ -1,0 +1,206 @@
+{
+  "@context": "/api/contexts/Category",
+  "@id": "/api/categories",
+  "@type": "hydra:Collection",
+  "hydra:totalItems": 36,
+  "hydra:member": [
+    {
+      "@id": "/api/categories/1",
+      "@type": "Category",
+      "comment": "放大、比较、调理、模数/数模转换与基准源。",
+      "partname_hint": "",
+      "partname_regex": "",
+      "part_ipn_prefix": "",
+      "disable_footprints": false,
+      "disable_manufacturers": false,
+      "disable_autodatasheets": false,
+      "disable_properties": false,
+      "default_description": "",
+      "default_comment": "",
+      "attachments": [],
+      "parameters": [],
+      "addedDate": "2026-12-15T13:31:33+00:00",
+      "lastModified": "2026-12-15T13:32:19+00:00",
+      "eda_info": [],
+      "name": "模拟与信号处理",
+      "id": 1,
+      "full_path": "模拟与信号处理"
+    },
+    {
+      "@id": "/api/categories/2",
+      "@type": "Category",
+      "parent": "/api/categories/1",
+      "comment": "",
+      "partname_hint": "",
+      "partname_regex": "",
+      "part_ipn_prefix": "",
+      "disable_footprints": false,
+      "disable_manufacturers": false,
+      "disable_autodatasheets": false,
+      "disable_properties": false,
+      "default_description": "",
+      "default_comment": "",
+      "attachments": [],
+      "parameters": [
+        {
+          "@id": "/api/parameters/2",
+          "@type": "Parameter",
+          "name": "压摆率",
+          "id": 2
+        },
+        {
+          "@id": "/api/parameters/1",
+          "@type": "Parameter",
+          "name": "增益带宽积",
+          "id": 1
+        },
+        {
+          "@id": "/api/parameters/5",
+          "@type": "Parameter",
+          "name": "工作电源电压",
+          "id": 5
+        },
+        {
+          "@id": "/api/parameters/4",
+          "@type": "Parameter",
+          "name": "输入偏置电流",
+          "id": 4
+        },
+        {
+          "@id": "/api/parameters/3",
+          "@type": "Parameter",
+          "name": "输入失调电压",
+          "id": 3
+        },
+        {
+          "@id": "/api/parameters/7",
+          "@type": "Parameter",
+          "name": "输出电流能力",
+          "id": 7
+        },
+        {
+          "@id": "/api/parameters/8",
+          "@type": "Parameter",
+          "name": "通道数量",
+          "id": 8
+        },
+        {
+          "@id": "/api/parameters/6",
+          "@type": "Parameter",
+          "name": "静态电流",
+          "id": 6
+        }
+      ],
+      "addedDate": "2026-12-15T13:31:33+00:00",
+      "lastModified": "2026-12-15T13:51:26+00:00",
+      "eda_info": [],
+      "name": "运算放大器",
+      "id": 2,
+      "full_path": "模拟与信号处理 → 运算放大器"
+    }
+  ],
+  "hydra:view": {
+    "@id": "/api/categories?itemsPerPage=2&page=1",
+    "@type": "hydra:PartialCollectionView",
+    "hydra:first": "/api/categories?itemsPerPage=2&page=1",
+    "hydra:last": "/api/categories?itemsPerPage=2&page=18",
+    "hydra:next": "/api/categories?itemsPerPage=2&page=2"
+  },
+  "hydra:search": {
+    "@type": "hydra:IriTemplate",
+    "hydra:template": "/api/categories{?properties[],name,comment,addedDate[before],addedDate[strictly_before],addedDate[after],addedDate[strictly_after],lastModified[before],lastModified[strictly_before],lastModified[after],lastModified[strictly_after],order[name],order[id],order[addedDate],order[lastModified]}",
+    "hydra:variableRepresentation": "BasicRepresentation",
+    "hydra:mapping": [
+      {
+        "@type": "IriTemplateMapping",
+        "variable": "properties[]",
+        "property": null,
+        "required": false
+      },
+      {
+        "@type": "IriTemplateMapping",
+        "variable": "name",
+        "property": "name",
+        "required": false
+      },
+      {
+        "@type": "IriTemplateMapping",
+        "variable": "comment",
+        "property": "comment",
+        "required": false
+      },
+      {
+        "@type": "IriTemplateMapping",
+        "variable": "addedDate[before]",
+        "property": "addedDate",
+        "required": false
+      },
+      {
+        "@type": "IriTemplateMapping",
+        "variable": "addedDate[strictly_before]",
+        "property": "addedDate",
+        "required": false
+      },
+      {
+        "@type": "IriTemplateMapping",
+        "variable": "addedDate[after]",
+        "property": "addedDate",
+        "required": false
+      },
+      {
+        "@type": "IriTemplateMapping",
+        "variable": "addedDate[strictly_after]",
+        "property": "addedDate",
+        "required": false
+      },
+      {
+        "@type": "IriTemplateMapping",
+        "variable": "lastModified[before]",
+        "property": "lastModified",
+        "required": false
+      },
+      {
+        "@type": "IriTemplateMapping",
+        "variable": "lastModified[strictly_before]",
+        "property": "lastModified",
+        "required": false
+      },
+      {
+        "@type": "IriTemplateMapping",
+        "variable": "lastModified[after]",
+        "property": "lastModified",
+        "required": false
+      },
+      {
+        "@type": "IriTemplateMapping",
+        "variable": "lastModified[strictly_after]",
+        "property": "lastModified",
+        "required": false
+      },
+      {
+        "@type": "IriTemplateMapping",
+        "variable": "order[name]",
+        "property": "name",
+        "required": false
+      },
+      {
+        "@type": "IriTemplateMapping",
+        "variable": "order[id]",
+        "property": "id",
+        "required": false
+      },
+      {
+        "@type": "IriTemplateMapping",
+        "variable": "order[addedDate]",
+        "property": "addedDate",
+        "required": false
+      },
+      {
+        "@type": "IriTemplateMapping",
+        "variable": "order[lastModified]",
+        "property": "lastModified",
+        "required": false
+      }
+    ]
+  }
+}

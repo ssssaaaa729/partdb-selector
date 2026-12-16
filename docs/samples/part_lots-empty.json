@@ -1,0 +1,204 @@
+{
+  "@context": "/api/contexts/PartLot",
+  "@id": "/api/part_lots",
+  "@type": "hydra:Collection",
+  "hydra:totalItems": 0,
+  "hydra:member": [],
+  "hydra:view": {
+    "@id": "/api/part_lots?itemsPerPage=2",
+    "@type": "hydra:PartialCollectionView"
+  },
+  "hydra:search": {
+    "@type": "hydra:IriTemplate",
+    "hydra:template": "/api/part_lots{?properties[],description,comment,user_barcode,expiration_date[before],expiration_date[strictly_before],expiration_date[after],expiration_date[strictly_after],last_stocktake_at[before],last_stocktake_at[strictly_before],last_stocktake_at[after],last_stocktake_at[strictly_after],lastModified[before],lastModified[strictly_before],lastModified[after],lastModified[strictly_after],addedDate[before],addedDate[strictly_before],addedDate[after],addedDate[strictly_after],instock_unknown,needs_refill,amount[between],amount[gt],amount[gte],amount[lt],amount[lte],order[description],order[comment],order[addedDate],order[lastModified]}",
+    "hydra:variableRepresentation": "BasicRepresentation",
+    "hydra:mapping": [
+      {
+        "@type": "IriTemplateMapping",
+        "variable": "properties[]",
+        "property": null,
+        "required": false
+      },
+      {
+        "@type": "IriTemplateMapping",
+        "variable": "description",
+        "property": "description",
+        "required": false
+      },
+      {
+        "@type": "IriTemplateMapping",
+        "variable": "comment",
+        "property": "comment",
+        "required": false
+      },
+      {
+        "@type": "IriTemplateMapping",
+        "variable": "user_barcode",
+        "property": "user_barcode",
+        "required": false
+      },
+      {
+        "@type": "IriTemplateMapping",
+        "variable": "expiration_date[before]",
+        "property": "expiration_date",
+        "required": false
+      },
+      {
+        "@type": "IriTemplateMapping",
+        "variable": "expiration_date[strictly_before]",
+        "property": "expiration_date",
+        "required": false
+      },
+      {
+        "@type": "IriTemplateMapping",
+        "variable": "expiration_date[after]",
+        "property": "expiration_date",
+        "required": false
+      },
+      {
+        "@type": "IriTemplateMapping",
+        "variable": "expiration_date[strictly_after]",
+        "property": "expiration_date",
+        "required": false
+      },
+      {
+        "@type": "IriTemplateMapping",
+        "variable": "last_stocktake_at[before]",
+        "property": "last_stocktake_at",
+        "required": false
+      },
+      {
+        "@type": "IriTemplateMapping",
+        "variable": "last_stocktake_at[strictly_before]",
+        "property": "last_stocktake_at",
+        "required": false
+      },
+      {
+        "@type": "IriTemplateMapping",
+        "variable": "last_stocktake_at[after]",
+        "property": "last_stocktake_at",
+        "required": false
+      },
+      {
+        "@type": "IriTemplateMapping",
+        "variable": "last_stocktake_at[strictly_after]",
+        "property": "last_stocktake_at",
+        "required": false
+      },
+      {
+        "@type": "IriTemplateMapping",
+        "variable": "lastModified[before]",
+        "property": "lastModified",
+        "required": false
+      },
+      {
+        "@type": "IriTemplateMapping",
+        "variable": "lastModified[strictly_before]",
+        "property": "lastModified",
+        "required": false
+      },
+      {
+        "@type": "IriTemplateMapping",
+        "variable": "lastModified[after]",
+        "property": "lastModified",
+        "required": false
+      },
+      {
+        "@type": "IriTemplateMapping",
+        "variable": "lastModified[strictly_after]",
+        "property": "lastModified",
+        "required": false
+      },
+      {
+        "@type": "IriTemplateMapping",
+        "variable": "addedDate[before]",
+        "property": "addedDate",
+        "required": false
+      },
+      {
+        "@type": "IriTemplateMapping",
+        "variable": "addedDate[strictly_before]",
+        "property": "addedDate",
+        "required": false
+      },
+      {
+        "@type": "IriTemplateMapping",
+        "variable": "addedDate[after]",
+        "property": "addedDate",
+        "required": false
+      },
+      {
+        "@type": "IriTemplateMapping",
+        "variable": "addedDate[strictly_after]",
+        "property": "addedDate",
+        "required": false
+      },
+      {
+        "@type": "IriTemplateMapping",
+        "variable": "instock_unknown",
+        "property": "instock_unknown",
+        "required": false
+      },
+      {
+        "@type": "IriTemplateMapping",
+        "variable": "needs_refill",
+        "property": "needs_refill",
+        "required": false
+      },
+      {
+        "@type": "IriTemplateMapping",
+        "variable": "amount[between]",
+        "property": "amount",
+        "required": false
+      },
+      {
+        "@type": "IriTemplateMapping",
+        "variable": "amount[gt]",
+        "property": "amount",
+        "required": false
+      },
+      {
+        "@type": "IriTemplateMapping",
+        "variable": "amount[gte]",
+        "property": "amount",
+        "required": false
+      },
+      {
+        "@type": "IriTemplateMapping",
+        "variable": "amount[lt]",
+        "property": "amount",
+        "required": false
+      },
+      {
+        "@type": "IriTemplateMapping",
+        "variable": "amount[lte]",
+        "property": "amount",
+        "required": false
+      },
+      {
+        "@type": "IriTemplateMapping",
+        "variable": "order[description]",
+        "property": "description",
+        "required": false
+      },
+      {
+        "@type": "IriTemplateMapping",
+        "variable": "order[comment]",
+        "property": "comment",
+        "required": false
+      },
+      {
+        "@type": "IriTemplateMapping",
+        "variable": "order[addedDate]",
+        "property": "addedDate",
+        "required": false
+      },
+      {
+        "@type": "IriTemplateMapping",
+        "variable": "order[lastModified]",
+        "property": "lastModified",
+        "required": false
+      }
+    ]
+  }
+}

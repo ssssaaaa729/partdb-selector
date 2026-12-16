@@ -1,0 +1,163 @@
+from __future__ import annotations
+
+from typing import Literal
+
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+
+class CategoryRef(BaseModel):
+    id: int
+    name: str
+    full_path: str
+
+
+class FootprintRef(BaseModel):
+    id: int
+    name: str
+    full_path: str
+    parent_id: int | None = None
+
+
+class CategoryNode(BaseModel):
+    id: int
+    name: str
+    parent_id: int | None = None
+    full_path: str
+    part_count: int = 0
+    children: list["CategoryNode"] = Field(default_factory=list)
+
+
+CategoryNode.model_rebuild()
+
+
+class ParameterView(BaseModel):
+    id: int | None = None
+    name: str
+    symbol: str | None = None
+    unit: str | None = None
+    value_text: str | None = None
+    value_typ: float | None = None
+    value_min: float | None = None
+    value_max: float | None = None
+    group: str | None = None
+    display: str = ""
+
+
+class DatasheetLink(BaseModel):
+    label: str
+    url: str
+
+
+class LocationStock(BaseModel):
+    location: str
+    amount: float | None = None
+    origin: Literal["lots", "note"] = "note"
+    instock_unknown: bool = False
+
+
+class PartSummary(BaseModel):
+    id: int
+    name: str
+    mpn: str = ""
+    description: str = ""
+    manufacturer: str | None = None
+    category: CategoryRef | None = None
+    footprint: FootprintRef | None = None
+    stock: float = 0
+    stock_source: Literal["parameter", "lots", "partdb_total", "unknown"] = "unknown"
+    locations: list[LocationStock] = Field(default_factory=list)
+    core_parameters: list[ParameterView] = Field(default_factory=list)
+    datasheet_links: list[DatasheetLink] = Field(default_factory=list)
+    partdb_url: str | None = None
+    updated_at: str | None = None
+
+
+class PartDetail(PartSummary):
+    parameters: list[ParameterView] = Field(default_factory=list)
+    stock_by_location: list[LocationStock] = Field(default_factory=list)
+    location_notes: list[str] = Field(default_factory=list)
+    manufacturer_url: str | None = None
+
+
+class FilterCriterion(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = Field(min_length=1, max_length=120)
+    values: list[str] | None = Field(default=None, max_length=50)
+    min: float | None = None
+    max: float | None = None
+    text: str | None = Field(default=None, max_length=120)
+
+    @model_validator(mode="after")
+    def _validate(self) -> "FilterCriterion":
+        has_values = bool(self.values)
+        has_range = self.min is not None or self.max is not None
+        has_text = bool(self.text and self.text.strip())
+        if not (has_values or has_range or has_text):
+            raise ValueError("筛选条件至少需要 values、min/max 或 text 之一")
+        if self.min is not None and self.max is not None and self.min > self.max:
+            raise ValueError("min 不能大于 max")
+        return self
+
+
+class SearchRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    q: str = Field(default="", max_length=120)
+    category_id: int | None = None
+    footprint_id: int | None = None
+    in_stock_only: bool = False
+    filters: list[FilterCriterion] = Field(default_factory=list, max_length=30)
+    page: int = Field(default=1, ge=1)
+    page_size: int = Field(default=12, ge=1, le=100)
+    sort: Literal["name", "stock_desc", "stock_asc", "updated_desc"] = "name"
+
+
+class SearchResponse(BaseModel):
+    items: list[PartSummary] = Field(default_factory=list)
+    total: int = 0
+    page: int = 1
+    page_size: int = 12
+    stale: bool = False
+    source_loaded_at: str | None = None
+    warnings: list[str] = Field(default_factory=list)
+
+
+class FilterOption(BaseModel):
+    value: str
+    label: str
+    count: int = 0
+
+
+class FilterSpec(BaseModel):
+    name: str
+    symbol: str | None = None
+    unit: str | None = None
+    type: Literal["range", "enum", "text"] = "text"
+    options: list[FilterOption] = Field(default_factory=list)
+    min: float | None = None
+    max: float | None = None
+
+
+class FiltersResponse(BaseModel):
+    category_id: int | None = None
+    parameters: list[FilterSpec] = Field(default_factory=list)
+
+
+class CategoryCounts(BaseModel):
+    parts: int = 0
+    categories: int = 0
+    footprints: int = 0
+
+
+class MetaResponse(BaseModel):
+    site_title: str
+    demo_mode: bool
+    partdb_version: str | None = None
+    source_loaded_at: str | None = None
+    stale: bool = False
+    refreshing: bool = False
+    available: bool = True
+    counts: CategoryCounts = Field(default_factory=CategoryCounts)
+    partdb_public_url: str
+    compare_limit: int = 4

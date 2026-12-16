@@ -1,0 +1,27 @@
+{
+  "stock_parameter_names": [
+    "现存数量"
+  ],
+  "stock_parameter_symbols": [
+    "QTY"
+  ],
+  "location_prefixes": [
+    "位置"
+  ],
+  "datasheet_keywords": [
+    "数据手册",
+    "datasheet",
+    "data sheet"
+  ],
+  "enum_parameter_names": [
+    "通道数量",
+    "精度",
+    "介质类型",
+    "类型",
+    "封装类型"
+  ],
+  "enum_max_distinct": 12,
+  "core_parameter_limit": 4,
+  "compare_limit": 4,
+  "category_parameter_map": {}
+}

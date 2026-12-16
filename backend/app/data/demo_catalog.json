@@ -1,0 +1,1514 @@
+{
+  "info": {
+    "version": "demo",
+    "note": "演示数据，不代表实验室真实库存"
+  },
+  "storage_locations": [
+    {
+      "id": 201,
+      "name": "D21 盒",
+      "full_path": "主货架 → D21 盒"
+    },
+    {
+      "id": 202,
+      "name": "E27 盒",
+      "full_path": "主货架 → E27 盒"
+    },
+    {
+      "id": 203,
+      "name": "A3 盒",
+      "full_path": "主货架 → A3 盒"
+    },
+    {
+      "id": 204,
+      "name": "F29 盒",
+      "full_path": "主货架 → F29 盒"
+    }
+  ],
+  "categories": [
+    {
+      "id": 1,
+      "name": "模拟与信号处理",
+      "parent": null,
+      "full_path": "模拟与信号处理",
+      "parameters": []
+    },
+    {
+      "id": 2,
+      "name": "运算放大器",
+      "parent": "/api/categories/1",
+      "full_path": "模拟与信号处理 → 运算放大器",
+      "parameters": [
+        {
+          "id": 101,
+          "name": "增益带宽积",
+          "symbol": "GBW",
+          "unit": "MHz"
+        },
+        {
+          "id": 102,
+          "name": "压摆率",
+          "symbol": "SR",
+          "unit": "V/µs"
+        },
+        {
+          "id": 103,
+          "name": "输入失调电压",
+          "symbol": "Vos",
+          "unit": "mV"
+        },
+        {
+          "id": 104,
+          "name": "输入偏置电流",
+          "symbol": "Ib",
+          "unit": "nA"
+        },
+        {
+          "id": 105,
+          "name": "工作电源电压",
+          "symbol": "Vs",
+          "unit": "V"
+        },
+        {
+          "id": 106,
+          "name": "静态电流",
+          "symbol": "Iq",
+          "unit": "mA"
+        },
+        {
+          "id": 107,
+          "name": "输出电流能力",
+          "symbol": "Iout",
+          "unit": "mA"
+        },
+        {
+          "id": 108,
+          "name": "通道数量",
+          "symbol": "Ch",
+          "unit": ""
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "name": "电源管理",
+      "parent": null,
+      "full_path": "电源管理",
+      "parameters": []
+    },
+    {
+      "id": 4,
+      "name": "LDO",
+      "parent": "/api/categories/3",
+      "full_path": "电源管理 → LDO",
+      "parameters": [
+        {
+          "id": 111,
+          "name": "输出电压",
+          "symbol": "Vout",
+          "unit": "V"
+        },
+        {
+          "id": 112,
+          "name": "最大输出电流",
+          "symbol": "Iout",
+          "unit": "A"
+        },
+        {
+          "id": 113,
+          "name": "压差",
+          "symbol": "Dropout",
+          "unit": "V"
+        },
+        {
+          "id": 114,
+          "name": "静态电流",
+          "symbol": "Iq",
+          "unit": "mA"
+        },
+        {
+          "id": 115,
+          "name": "输入电压",
+          "symbol": "Vin",
+          "unit": "V"
+        }
+      ]
+    },
+    {
+      "id": 5,
+      "name": "常用器件",
+      "parent": null,
+      "full_path": "常用器件",
+      "parameters": []
+    },
+    {
+      "id": 6,
+      "name": "电容",
+      "parent": "/api/categories/5",
+      "full_path": "常用器件 → 电容",
+      "parameters": [
+        {
+          "id": 121,
+          "name": "容值",
+          "symbol": "C",
+          "unit": "µF"
+        },
+        {
+          "id": 122,
+          "name": "耐压",
+          "symbol": "V",
+          "unit": "V"
+        },
+        {
+          "id": 123,
+          "name": "精度",
+          "symbol": "Tol",
+          "unit": "%"
+        },
+        {
+          "id": 124,
+          "name": "介质类型",
+          "symbol": "Dielectric",
+          "unit": ""
+        }
+      ]
+    },
+    {
+      "id": 7,
+      "name": "电阻",
+      "parent": "/api/categories/5",
+      "full_path": "常用器件 → 电阻",
+      "parameters": [
+        {
+          "id": 131,
+          "name": "阻值",
+          "symbol": "R",
+          "unit": "kΩ"
+        },
+        {
+          "id": 132,
+          "name": "精度",
+          "symbol": "Tol",
+          "unit": "%"
+        }
+      ]
+    },
+    {
+      "id": 8,
+      "name": "晶振",
+      "parent": "/api/categories/5",
+      "full_path": "常用器件 → 晶振",
+      "parameters": [
+        {
+          "id": 141,
+          "name": "频率",
+          "symbol": "f",
+          "unit": "MHz"
+        },
+        {
+          "id": 142,
+          "name": "负载电容",
+          "symbol": "CL",
+          "unit": "pF"
+        },
+        {
+          "id": 143,
+          "name": "频差",
+          "symbol": "Tol",
+          "unit": "ppm"
+        },
+        {
+          "id": 144,
+          "name": "工作温度",
+          "symbol": "Temp",
+          "unit": "°C"
+        }
+      ]
+    },
+    {
+      "id": 9,
+      "name": "开关与隔离器件",
+      "parent": null,
+      "full_path": "开关与隔离器件",
+      "parameters": []
+    },
+    {
+      "id": 10,
+      "name": "MOSFET",
+      "parent": "/api/categories/9",
+      "full_path": "开关与隔离器件 → MOSFET",
+      "parameters": [
+        {
+          "id": 151,
+          "name": "漏源电压",
+          "symbol": "Vds",
+          "unit": "V"
+        },
+        {
+          "id": 152,
+          "name": "连续漏极电流",
+          "symbol": "Id",
+          "unit": "A"
+        },
+        {
+          "id": 153,
+          "name": "导通电阻",
+          "symbol": "Rds(on)",
+          "unit": "mΩ"
+        },
+        {
+          "id": 154,
+          "name": "栅极阈值电压",
+          "symbol": "Vgs(th)",
+          "unit": "V"
+        }
+      ]
+    }
+  ],
+  "footprints": [
+    {
+      "id": 1,
+      "name": "THT（直插）",
+      "parent": null,
+      "full_path": "THT（直插）"
+    },
+    {
+      "id": 2,
+      "name": "DIP-8",
+      "parent": "/api/footprints/1",
+      "full_path": "THT（直插） → DIP-8"
+    },
+    {
+      "id": 3,
+      "name": "TO-220",
+      "parent": "/api/footprints/1",
+      "full_path": "THT（直插） → TO-220"
+    },
+    {
+      "id": 8,
+      "name": "SMD（贴片）",
+      "parent": null,
+      "full_path": "SMD（贴片）"
+    },
+    {
+      "id": 4,
+      "name": "SOIC-8",
+      "parent": "/api/footprints/8",
+      "full_path": "SMD（贴片） → SOIC-8"
+    },
+    {
+      "id": 5,
+      "name": "SOT-23-3",
+      "parent": "/api/footprints/8",
+      "full_path": "SMD（贴片） → SOT-23-3"
+    },
+    {
+      "id": 6,
+      "name": "SOT-23-5",
+      "parent": "/api/footprints/8",
+      "full_path": "SMD（贴片） → SOT-23-5"
+    },
+    {
+      "id": 7,
+      "name": "SOT-223",
+      "parent": "/api/footprints/8",
+      "full_path": "SMD（贴片） → SOT-223"
+    },
+    {
+      "id": 9,
+      "name": "0603",
+      "parent": "/api/footprints/8",
+      "full_path": "SMD（贴片） → 0603"
+    },
+    {
+      "id": 10,
+      "name": "0805",
+      "parent": "/api/footprints/8",
+      "full_path": "SMD（贴片） → 0805"
+    },
+    {
+      "id": 11,
+      "name": "3225 贴片",
+      "parent": "/api/footprints/8",
+      "full_path": "SMD（贴片） → 3225 贴片"
+    },
+    {
+      "id": 47,
+      "name": "模块与其他",
+      "parent": null,
+      "full_path": "模块与其他"
+    },
+    {
+      "id": 48,
+      "name": "模块（通用）",
+      "parent": "/api/footprints/47",
+      "full_path": "模块与其他 → 模块（通用）"
+    }
+  ],
+  "parts": [
+    {
+      "id": 1001,
+      "name": "LM358DR",
+      "manufacturer_product_number": "LM358DR",
+      "description": "双路通用运算放大器，适合教学实验与低频信号调理。",
+      "manufacturer": {
+        "id": 1,
+        "name": "Texas Instruments"
+      },
+      "category": {
+        "@id": "/api/categories/2",
+        "id": 2,
+        "name": "运算放大器",
+        "full_path": "模拟与信号处理 → 运算放大器"
+      },
+      "footprint": {
+        "@id": "/api/footprints/4",
+        "id": 4,
+        "name": "SOIC-8",
+        "full_path": "SMD（贴片） → SOIC-8"
+      },
+      "comment": "位置：D21-H2-L5\n数据手册：[TI LM358 数据手册](https://www.ti.com/lit/ds/symlink/lm358.pdf)",
+      "manufacturer_product_url": "https://www.ti.com/product/LM358",
+      "parameters": [
+        {
+          "id": 1,
+          "name": "增益带宽积",
+          "symbol": "GBW",
+          "unit": "MHz",
+          "value_text": null,
+          "value_typ": 1,
+          "value_min": null,
+          "value_max": null,
+          "group": null
+        },
+        {
+          "id": 2,
+          "name": "压摆率",
+          "symbol": "SR",
+          "unit": "V/µs",
+          "value_text": null,
+          "value_typ": 0.3,
+          "value_min": null,
+          "value_max": null,
+          "group": null
+        },
+        {
+          "id": 3,
+          "name": "输入失调电压",
+          "symbol": "Vos",
+          "unit": "mV",
+          "value_text": null,
+          "value_typ": 2,
+          "value_min": null,
+          "value_max": null,
+          "group": null
+        },
+        {
+          "id": 4,
+          "name": "输入偏置电流",
+          "symbol": "Ib",
+          "unit": "nA",
+          "value_text": null,
+          "value_typ": 20,
+          "value_min": null,
+          "value_max": null,
+          "group": null
+        },
+        {
+          "id": 5,
+          "name": "工作电源电压",
+          "symbol": "Vs",
+          "unit": "V",
+          "value_text": null,
+          "value_typ": 15,
+          "value_min": 3,
+          "value_max": 32,
+          "group": null
+        },
+        {
+          "id": 6,
+          "name": "静态电流",
+          "symbol": "Iq",
+          "unit": "mA",
+          "value_text": null,
+          "value_typ": 0.7,
+          "value_min": null,
+          "value_max": null,
+          "group": null
+        },
+        {
+          "id": 7,
+          "name": "输出电流能力",
+          "symbol": "Iout",
+          "unit": "mA",
+          "value_text": null,
+          "value_typ": 20,
+          "value_min": null,
+          "value_max": null,
+          "group": null
+        },
+        {
+          "id": 8,
+          "name": "通道数量",
+          "symbol": "Ch",
+          "unit": "",
+          "value_text": null,
+          "value_typ": 2,
+          "value_min": null,
+          "value_max": null,
+          "group": null
+        },
+        {
+          "id": 1001,
+          "name": "现存数量",
+          "symbol": "QTY",
+          "unit": "个",
+          "value_text": null,
+          "value_typ": 56,
+          "value_min": null,
+          "value_max": null,
+          "group": "库存"
+        }
+      ],
+      "partLots": [],
+      "total_instock": 0,
+      "lastModified": "2026-12-16T06:00:00+00:00"
+    },
+    {
+      "id": 1002,
+      "name": "OPA333AIDBVR",
+      "manufacturer_product_number": "OPA333AIDBVR",
+      "description": "单通道零漂移、低功耗运算放大器，适合精密小信号测量。",
+      "manufacturer": {
+        "id": 2,
+        "name": "Texas Instruments"
+      },
+      "category": {
+        "@id": "/api/categories/2",
+        "id": 2,
+        "name": "运算放大器",
+        "full_path": "模拟与信号处理 → 运算放大器"
+      },
+      "footprint": {
+        "@id": "/api/footprints/6",
+        "id": 6,
+        "name": "SOT-23-5",
+        "full_path": "SMD（贴片） → SOT-23-5"
+      },
+      "comment": "位置：F29-H3-L4\n数据手册：[TI OPA333 数据手册](https://www.ti.com/lit/ds/symlink/opa333.pdf)",
+      "parameters": [
+        {
+          "id": 11,
+          "name": "增益带宽积",
+          "symbol": "GBW",
+          "unit": "MHz",
+          "value_text": null,
+          "value_typ": 0.35,
+          "value_min": null,
+          "value_max": null,
+          "group": null
+        },
+        {
+          "id": 12,
+          "name": "压摆率",
+          "symbol": "SR",
+          "unit": "V/µs",
+          "value_text": null,
+          "value_typ": 0.16,
+          "value_min": null,
+          "value_max": null,
+          "group": null
+        },
+        {
+          "id": 13,
+          "name": "输入失调电压",
+          "symbol": "Vos",
+          "unit": "mV",
+          "value_text": null,
+          "value_typ": 0.002,
+          "value_min": null,
+          "value_max": null,
+          "group": null
+        },
+        {
+          "id": 14,
+          "name": "输入偏置电流",
+          "symbol": "Ib",
+          "unit": "nA",
+          "value_text": null,
+          "value_typ": 0.2,
+          "value_min": null,
+          "value_max": null,
+          "group": null
+        },
+        {
+          "id": 15,
+          "name": "工作电源电压",
+          "symbol": "Vs",
+          "unit": "V",
+          "value_text": null,
+          "value_typ": 3.3,
+          "value_min": 1.8,
+          "value_max": 5.5,
+          "group": null
+        },
+        {
+          "id": 16,
+          "name": "静态电流",
+          "symbol": "Iq",
+          "unit": "mA",
+          "value_text": null,
+          "value_typ": 0.017,
+          "value_min": null,
+          "value_max": null,
+          "group": null
+        },
+        {
+          "id": 17,
+          "name": "输出电流能力",
+          "symbol": "Iout",
+          "unit": "mA",
+          "value_text": null,
+          "value_typ": 5,
+          "value_min": null,
+          "value_max": null,
+          "group": null
+        },
+        {
+          "id": 18,
+          "name": "通道数量",
+          "symbol": "Ch",
+          "unit": "",
+          "value_text": null,
+          "value_typ": 1,
+          "value_min": null,
+          "value_max": null,
+          "group": null
+        },
+        {
+          "id": 1002,
+          "name": "现存数量",
+          "symbol": "QTY",
+          "unit": "个",
+          "value_text": null,
+          "value_typ": 4,
+          "value_min": null,
+          "value_max": null,
+          "group": "库存"
+        }
+      ],
+      "partLots": [],
+      "total_instock": 0,
+      "lastModified": "2026-12-16T06:00:00+00:00"
+    },
+    {
+      "id": 1003,
+      "name": "LM324DR",
+      "manufacturer_product_number": "LM324DR",
+      "description": "四路通用运算放大器，单电源应用常见。",
+      "manufacturer": {
+        "id": 3,
+        "name": "Texas Instruments"
+      },
+      "category": {
+        "@id": "/api/categories/2",
+        "id": 2,
+        "name": "运算放大器",
+        "full_path": "模拟与信号处理 → 运算放大器"
+      },
+      "footprint": {
+        "@id": "/api/footprints/4",
+        "id": 4,
+        "name": "SOIC-8",
+        "full_path": "SMD（贴片） → SOIC-8"
+      },
+      "comment": "位置：A1-H1-L1\n数据手册：[TI LM324 数据手册](https://www.ti.com/lit/ds/symlink/lm324.pdf)",
+      "parameters": [
+        {
+          "id": 21,
+          "name": "增益带宽积",
+          "symbol": "GBW",
+          "unit": "MHz",
+          "value_text": null,
+          "value_typ": 1.2,
+          "value_min": null,
+          "value_max": null,
+          "group": null
+        },
+        {
+          "id": 22,
+          "name": "压摆率",
+          "symbol": "SR",
+          "unit": "V/µs",
+          "value_text": null,
+          "value_typ": 0.5,
+          "value_min": null,
+          "value_max": null,
+          "group": null
+        },
+        {
+          "id": 23,
+          "name": "输入失调电压",
+          "symbol": "Vos",
+          "unit": "mV",
+          "value_text": null,
+          "value_typ": 3,
+          "value_min": null,
+          "value_max": null,
+          "group": null
+        },
+        {
+          "id": 24,
+          "name": "输入偏置电流",
+          "symbol": "Ib",
+          "unit": "nA",
+          "value_text": null,
+          "value_typ": 20,
+          "value_min": null,
+          "value_max": null,
+          "group": null
+        },
+        {
+          "id": 25,
+          "name": "工作电源电压",
+          "symbol": "Vs",
+          "unit": "V",
+          "value_text": null,
+          "value_typ": 15,
+          "value_min": 3,
+          "value_max": 32,
+          "group": null
+        },
+        {
+          "id": 26,
+          "name": "静态电流",
+          "symbol": "Iq",
+          "unit": "mA",
+          "value_text": null,
+          "value_typ": 1.5,
+          "value_min": null,
+          "value_max": null,
+          "group": null
+        },
+        {
+          "id": 27,
+          "name": "输出电流能力",
+          "symbol": "Iout",
+          "unit": "mA",
+          "value_text": null,
+          "value_typ": 20,
+          "value_min": null,
+          "value_max": null,
+          "group": null
+        },
+        {
+          "id": 28,
+          "name": "通道数量",
+          "symbol": "Ch",
+          "unit": "",
+          "value_text": null,
+          "value_typ": 4,
+          "value_min": null,
+          "value_max": null,
+          "group": null
+        },
+        {
+          "id": 1003,
+          "name": "现存数量",
+          "symbol": "QTY",
+          "unit": "个",
+          "value_text": null,
+          "value_typ": 0,
+          "value_min": null,
+          "value_max": null,
+          "group": "库存"
+        }
+      ],
+      "partLots": [],
+      "total_instock": 0,
+      "lastModified": "2026-12-16T06:00:00+00:00"
+    },
+    {
+      "id": 1004,
+      "name": "TL072CDR",
+      "manufacturer_product_number": "TL072CDR",
+      "description": "双路低噪声 JFET 输入运算放大器，适合音频与高阻信号调理。",
+      "manufacturer": {
+        "id": 4,
+        "name": "Texas Instruments"
+      },
+      "category": {
+        "@id": "/api/categories/2",
+        "id": 2,
+        "name": "运算放大器",
+        "full_path": "模拟与信号处理 → 运算放大器"
+      },
+      "footprint": {
+        "@id": "/api/footprints/4",
+        "id": 4,
+        "name": "SOIC-8",
+        "full_path": "SMD（贴片） → SOIC-8"
+      },
+      "comment": "位置：D21-H1-L3\n数据手册：[TI TL072 数据手册](https://www.ti.com/lit/ds/symlink/tl072.pdf)",
+      "parameters": [
+        {
+          "id": 31,
+          "name": "增益带宽积",
+          "symbol": "GBW",
+          "unit": "MHz",
+          "value_text": null,
+          "value_typ": 3,
+          "value_min": null,
+          "value_max": null,
+          "group": null
+        },
+        {
+          "id": 32,
+          "name": "压摆率",
+          "symbol": "SR",
+          "unit": "V/µs",
+          "value_text": null,
+          "value_typ": 13,
+          "value_min": null,
+          "value_max": null,
+          "group": null
+        },
+        {
+          "id": 33,
+          "name": "输入失调电压",
+          "symbol": "Vos",
+          "unit": "mV",
+          "value_text": null,
+          "value_typ": 3,
+          "value_min": null,
+          "value_max": null,
+          "group": null
+        },
+        {
+          "id": 34,
+          "name": "输入偏置电流",
+          "symbol": "Ib",
+          "unit": "nA",
+          "value_text": null,
+          "value_typ": 0.03,
+          "value_min": null,
+          "value_max": null,
+          "group": null
+        },
+        {
+          "id": 35,
+          "name": "工作电源电压",
+          "symbol": "Vs",
+          "unit": "V",
+          "value_text": null,
+          "value_typ": 15,
+          "value_min": 10,
+          "value_max": 30,
+          "group": null
+        },
+        {
+          "id": 36,
+          "name": "静态电流",
+          "symbol": "Iq",
+          "unit": "mA",
+          "value_text": null,
+          "value_typ": 1.4,
+          "value_min": null,
+          "value_max": null,
+          "group": null
+        },
+        {
+          "id": 37,
+          "name": "输出电流能力",
+          "symbol": "Iout",
+          "unit": "mA",
+          "value_text": null,
+          "value_typ": 20,
+          "value_min": null,
+          "value_max": null,
+          "group": null
+        },
+        {
+          "id": 38,
+          "name": "通道数量",
+          "symbol": "Ch",
+          "unit": "",
+          "value_text": null,
+          "value_typ": 2,
+          "value_min": null,
+          "value_max": null,
+          "group": null
+        },
+        {
+          "id": 1004,
+          "name": "现存数量",
+          "symbol": "QTY",
+          "unit": "个",
+          "value_text": null,
+          "value_typ": 18,
+          "value_min": null,
+          "value_max": null,
+          "group": "库存"
+        }
+      ],
+      "partLots": [],
+      "total_instock": 0,
+      "lastModified": "2026-12-16T06:00:00+00:00"
+    },
+    {
+      "id": 1005,
+      "name": "GRM188R61E106KA73D",
+      "manufacturer_product_number": "GRM188R61E106KA73D",
+      "description": "10µF 25V X5R 多层陶瓷电容，0603 封装。",
+      "manufacturer": {
+        "id": 5,
+        "name": "Murata"
+      },
+      "category": {
+        "@id": "/api/categories/6",
+        "id": 6,
+        "name": "电容",
+        "full_path": "常用器件 → 电容"
+      },
+      "footprint": {
+        "@id": "/api/footprints/9",
+        "id": 9,
+        "name": "0603",
+        "full_path": "SMD（贴片） → 0603"
+      },
+      "comment": "数据手册：[Murata 产品页面](https://www.murata.com/zh-cn/products/productdetail?partno=GRM188R61E106KA73D)",
+      "parameters": [
+        {
+          "id": 41,
+          "name": "容值",
+          "symbol": "C",
+          "unit": "µF",
+          "value_text": null,
+          "value_typ": 10,
+          "value_min": null,
+          "value_max": null,
+          "group": null
+        },
+        {
+          "id": 42,
+          "name": "耐压",
+          "symbol": "V",
+          "unit": "V",
+          "value_text": null,
+          "value_typ": 25,
+          "value_min": null,
+          "value_max": null,
+          "group": null
+        },
+        {
+          "id": 43,
+          "name": "精度",
+          "symbol": "Tol",
+          "unit": "%",
+          "value_text": "±10%",
+          "value_typ": null,
+          "value_min": null,
+          "value_max": null,
+          "group": null
+        },
+        {
+          "id": 44,
+          "name": "介质类型",
+          "symbol": "Dielectric",
+          "unit": "",
+          "value_text": "X5R",
+          "value_typ": null,
+          "value_min": null,
+          "value_max": null,
+          "group": null
+        }
+      ],
+      "partLots": [
+        {
+          "amount": 80,
+          "instock_unknown": false,
+          "storage_location": {
+            "@id": "/api/storage_locations/201",
+            "@type": "StorageLocation",
+            "id": 201,
+            "name": "D21 盒",
+            "full_path": "主货架 → D21 盒"
+          }
+        },
+        {
+          "amount": 40,
+          "instock_unknown": false,
+          "storage_location": {
+            "@id": "/api/storage_locations/203",
+            "@type": "StorageLocation",
+            "id": 203,
+            "name": "A3 盒",
+            "full_path": "主货架 → A3 盒"
+          }
+        }
+      ],
+      "total_instock": 120,
+      "lastModified": "2026-12-16T06:00:00+00:00"
+    },
+    {
+      "id": 1006,
+      "name": "CC0603KRX7R9BB104",
+      "manufacturer_product_number": "CC0603KRX7R9BB104",
+      "description": "0.1µF 50V X7R 多层陶瓷电容，0603 封装，适合常见退耦应用。",
+      "manufacturer": {
+        "id": 6,
+        "name": "Yageo"
+      },
+      "category": {
+        "@id": "/api/categories/6",
+        "id": 6,
+        "name": "电容",
+        "full_path": "常用器件 → 电容"
+      },
+      "footprint": {
+        "@id": "/api/footprints/9",
+        "id": 9,
+        "name": "0603",
+        "full_path": "SMD（贴片） → 0603"
+      },
+      "comment": "位置：A3-H2-L1",
+      "parameters": [
+        {
+          "id": 51,
+          "name": "容值",
+          "symbol": "C",
+          "unit": "µF",
+          "value_text": null,
+          "value_typ": 0.1,
+          "value_min": null,
+          "value_max": null,
+          "group": null
+        },
+        {
+          "id": 52,
+          "name": "耐压",
+          "symbol": "V",
+          "unit": "V",
+          "value_text": null,
+          "value_typ": 50,
+          "value_min": null,
+          "value_max": null,
+          "group": null
+        },
+        {
+          "id": 53,
+          "name": "精度",
+          "symbol": "Tol",
+          "unit": "%",
+          "value_text": "±10%",
+          "value_typ": null,
+          "value_min": null,
+          "value_max": null,
+          "group": null
+        },
+        {
+          "id": 54,
+          "name": "介质类型",
+          "symbol": "Dielectric",
+          "unit": "",
+          "value_text": "X7R",
+          "value_typ": null,
+          "value_min": null,
+          "value_max": null,
+          "group": null
+        }
+      ],
+      "partLots": [
+        {
+          "amount": 420,
+          "instock_unknown": false,
+          "storage_location": {
+            "@id": "/api/storage_locations/201",
+            "@type": "StorageLocation",
+            "id": 201,
+            "name": "D21 盒",
+            "full_path": "主货架 → D21 盒"
+          }
+        }
+      ],
+      "total_instock": 420,
+      "lastModified": "2026-12-16T06:00:00+00:00"
+    },
+    {
+      "id": 1007,
+      "name": "RC0603FR-0710KL",
+      "manufacturer_product_number": "RC0603FR-0710KL",
+      "description": "10kΩ 1% 厚膜贴片电阻，0603 封装。",
+      "manufacturer": {
+        "id": 7,
+        "name": "Yageo"
+      },
+      "category": {
+        "@id": "/api/categories/7",
+        "id": 7,
+        "name": "电阻",
+        "full_path": "常用器件 → 电阻"
+      },
+      "footprint": {
+        "@id": "/api/footprints/9",
+        "id": 9,
+        "name": "0603",
+        "full_path": "SMD（贴片） → 0603"
+      },
+      "comment": "位置：E27-H1-L2\n数据手册：[Yageo RC 系列数据手册](https://www.yageo.com/upload/media/product/productsearch/datasheet/rchip/PYu-RC_Group_51-Row_RoHS.pdf)",
+      "parameters": [
+        {
+          "id": 61,
+          "name": "阻值",
+          "symbol": "R",
+          "unit": "kΩ",
+          "value_text": null,
+          "value_typ": 10,
+          "value_min": null,
+          "value_max": null,
+          "group": null
+        },
+        {
+          "id": 62,
+          "name": "精度",
+          "symbol": "Tol",
+          "unit": "%",
+          "value_text": "±1%",
+          "value_typ": null,
+          "value_min": null,
+          "value_max": null,
+          "group": null
+        },
+        {
+          "id": 1005,
+          "name": "现存数量",
+          "symbol": "QTY",
+          "unit": "个",
+          "value_text": null,
+          "value_typ": 300,
+          "value_min": null,
+          "value_max": null,
+          "group": "库存"
+        }
+      ],
+      "partLots": [],
+      "total_instock": 0,
+      "lastModified": "2026-12-16T06:00:00+00:00"
+    },
+    {
+      "id": 1008,
+      "name": "RC0603FR-074K7L",
+      "manufacturer_product_number": "RC0603FR-074K7L",
+      "description": "4.7kΩ 1% 厚膜贴片电阻，0603 封装。",
+      "manufacturer": {
+        "id": 7,
+        "name": "Yageo"
+      },
+      "category": {
+        "@id": "/api/categories/7",
+        "id": 7,
+        "name": "电阻",
+        "full_path": "常用器件 → 电阻"
+      },
+      "footprint": {
+        "@id": "/api/footprints/9",
+        "id": 9,
+        "name": "0603",
+        "full_path": "SMD（贴片） → 0603"
+      },
+      "comment": "位置：E27-H2-L1\n数据手册：[Yageo RC 系列数据手册](https://www.yageo.com/upload/media/product/productsearch/datasheet/rchip/PYu-RC_Group_51-Row_RoHS.pdf)",
+      "parameters": [
+        {
+          "id": 65,
+          "name": "阻值",
+          "symbol": "R",
+          "unit": "kΩ",
+          "value_text": null,
+          "value_typ": 4.7,
+          "value_min": null,
+          "value_max": null,
+          "group": null
+        },
+        {
+          "id": 66,
+          "name": "精度",
+          "symbol": "Tol",
+          "unit": "%",
+          "value_text": "±1%",
+          "value_typ": null,
+          "value_min": null,
+          "value_max": null,
+          "group": null
+        },
+        {
+          "id": 1006,
+          "name": "现存数量",
+          "symbol": "QTY",
+          "unit": "个",
+          "value_text": null,
+          "value_typ": 120,
+          "value_min": null,
+          "value_max": null,
+          "group": "库存"
+        }
+      ],
+      "partLots": [],
+      "total_instock": 0,
+      "lastModified": "2026-12-16T06:00:00+00:00"
+    },
+    {
+      "id": 1009,
+      "name": "AMS1117-3.3",
+      "manufacturer_product_number": "AMS1117-3.3",
+      "description": "3.3V 1A 低压差线性稳压器，SOT-223 封装。",
+      "manufacturer": {
+        "id": 8,
+        "name": "AMS"
+      },
+      "category": {
+        "@id": "/api/categories/4",
+        "id": 4,
+        "name": "LDO",
+        "full_path": "电源管理 → LDO"
+      },
+      "footprint": {
+        "@id": "/api/footprints/7",
+        "id": 7,
+        "name": "SOT-223",
+        "full_path": "SMD（贴片） → SOT-223"
+      },
+      "comment": "位置：G33-H2-L1\n数据手册：[AMS1117 数据手册](http://www.advanced-monolithic.com/pdf/ds1117.pdf)",
+      "parameters": [
+        {
+          "id": 71,
+          "name": "输出电压",
+          "symbol": "Vout",
+          "unit": "V",
+          "value_text": null,
+          "value_typ": 3.3,
+          "value_min": null,
+          "value_max": null,
+          "group": null
+        },
+        {
+          "id": 72,
+          "name": "最大输出电流",
+          "symbol": "Iout",
+          "unit": "A",
+          "value_text": null,
+          "value_typ": 1,
+          "value_min": null,
+          "value_max": null,
+          "group": null
+        },
+        {
+          "id": 73,
+          "name": "压差",
+          "symbol": "Dropout",
+          "unit": "V",
+          "value_text": null,
+          "value_typ": 1.1,
+          "value_min": null,
+          "value_max": null,
+          "group": null
+        },
+        {
+          "id": 74,
+          "name": "静态电流",
+          "symbol": "Iq",
+          "unit": "mA",
+          "value_text": null,
+          "value_typ": 5,
+          "value_min": null,
+          "value_max": null,
+          "group": null
+        },
+        {
+          "id": 75,
+          "name": "输入电压",
+          "symbol": "Vin",
+          "unit": "V",
+          "value_text": null,
+          "value_typ": 5,
+          "value_min": 4.75,
+          "value_max": 15,
+          "group": null
+        },
+        {
+          "id": 1007,
+          "name": "现存数量",
+          "symbol": "QTY",
+          "unit": "个",
+          "value_text": null,
+          "value_typ": 85,
+          "value_min": null,
+          "value_max": null,
+          "group": "库存"
+        }
+      ],
+      "partLots": [],
+      "total_instock": 0,
+      "lastModified": "2026-12-16T06:00:00+00:00"
+    },
+    {
+      "id": 1010,
+      "name": "TPS7A2033PDBVR",
+      "manufacturer_product_number": "TPS7A2033PDBVR",
+      "description": "3.3V 300mA 超低静态电流 LDO，适合电池供电的低功耗节点。",
+      "manufacturer": {
+        "id": 2,
+        "name": "Texas Instruments"
+      },
+      "category": {
+        "@id": "/api/categories/4",
+        "id": 4,
+        "name": "LDO",
+        "full_path": "电源管理 → LDO"
+      },
+      "footprint": {
+        "@id": "/api/footprints/6",
+        "id": 6,
+        "name": "SOT-23-5",
+        "full_path": "SMD（贴片） → SOT-23-5"
+      },
+      "comment": "位置：F29-H4-L2\n数据手册：[TI TPS7A20 数据手册](https://www.ti.com/lit/ds/symlink/tps7a20.pdf)",
+      "parameters": [
+        {
+          "id": 81,
+          "name": "输出电压",
+          "symbol": "Vout",
+          "unit": "V",
+          "value_text": null,
+          "value_typ": 3.3,
+          "value_min": null,
+          "value_max": null,
+          "group": null
+        },
+        {
+          "id": 82,
+          "name": "最大输出电流",
+          "symbol": "Iout",
+          "unit": "A",
+          "value_text": null,
+          "value_typ": 0.3,
+          "value_min": null,
+          "value_max": null,
+          "group": null
+        },
+        {
+          "id": 83,
+          "name": "压差",
+          "symbol": "Dropout",
+          "unit": "V",
+          "value_text": null,
+          "value_typ": 0.15,
+          "value_min": null,
+          "value_max": null,
+          "group": null
+        },
+        {
+          "id": 84,
+          "name": "静态电流",
+          "symbol": "Iq",
+          "unit": "mA",
+          "value_text": null,
+          "value_typ": 0.0065,
+          "value_min": null,
+          "value_max": null,
+          "group": null
+        },
+        {
+          "id": 85,
+          "name": "输入电压",
+          "symbol": "Vin",
+          "unit": "V",
+          "value_text": null,
+          "value_typ": 3.7,
+          "value_min": 1.6,
+          "value_max": 6,
+          "group": null
+        },
+        {
+          "id": 1008,
+          "name": "现存数量",
+          "symbol": "QTY",
+          "unit": "个",
+          "value_text": null,
+          "value_typ": 6,
+          "value_min": null,
+          "value_max": null,
+          "group": "库存"
+        }
+      ],
+      "partLots": [],
+      "total_instock": 0,
+      "lastModified": "2026-12-16T06:00:00+00:00"
+    },
+    {
+      "id": 1011,
+      "name": "ABM8-8.000MHZ-B2-T",
+      "manufacturer_product_number": "ABM8-8.000MHZ-B2-T",
+      "description": "8MHz 无源晶振，3225 贴片封装，负载电容 18pF。",
+      "manufacturer": {
+        "id": 9,
+        "name": "Abracon"
+      },
+      "category": {
+        "@id": "/api/categories/8",
+        "id": 8,
+        "name": "晶振",
+        "full_path": "常用器件 → 晶振"
+      },
+      "footprint": {
+        "@id": "/api/footprints/11",
+        "id": 11,
+        "name": "3225 贴片",
+        "full_path": "SMD（贴片） → 3225 贴片"
+      },
+      "comment": "位置：D21-H3-L5",
+      "parameters": [
+        {
+          "id": 91,
+          "name": "频率",
+          "symbol": "f",
+          "unit": "MHz",
+          "value_text": null,
+          "value_typ": 8,
+          "value_min": null,
+          "value_max": null,
+          "group": null
+        },
+        {
+          "id": 92,
+          "name": "负载电容",
+          "symbol": "CL",
+          "unit": "pF",
+          "value_text": null,
+          "value_typ": 18,
+          "value_min": null,
+          "value_max": null,
+          "group": null
+        },
+        {
+          "id": 93,
+          "name": "频差",
+          "symbol": "Tol",
+          "unit": "ppm",
+          "value_text": null,
+          "value_typ": 30,
+          "value_min": null,
+          "value_max": null,
+          "group": null
+        },
+        {
+          "id": 94,
+          "name": "工作温度",
+          "symbol": "Temp",
+          "unit": "°C",
+          "value_text": null,
+          "value_typ": 25,
+          "value_min": -40,
+          "value_max": 85,
+          "group": null
+        },
+        {
+          "id": 1009,
+          "name": "现存数量",
+          "symbol": "QTY",
+          "unit": "个",
+          "value_text": null,
+          "value_typ": 12,
+          "value_min": null,
+          "value_max": null,
+          "group": "库存"
+        }
+      ],
+      "partLots": [],
+      "total_instock": 0,
+      "lastModified": "2026-12-16T06:00:00+00:00"
+    },
+    {
+      "id": 1012,
+      "name": "AO3400A",
+      "manufacturer_product_number": "AO3400A",
+      "description": "N 沟道 MOSFET，30V 5.7A，SOT-23-3 封装，适合小功率开关。",
+      "manufacturer": {
+        "id": 10,
+        "name": "Alpha & Omega Semiconductor"
+      },
+      "category": {
+        "@id": "/api/categories/10",
+        "id": 10,
+        "name": "MOSFET",
+        "full_path": "开关与隔离器件 → MOSFET"
+      },
+      "footprint": {
+        "@id": "/api/footprints/6",
+        "id": 6,
+        "name": "SOT-23-5",
+        "full_path": "SMD（贴片） → SOT-23-5"
+      },
+      "comment": "位置：E27-H1-L2\n数据手册：[AOS AO3400A 数据手册](https://www.aosmd.com/pdfs/datasheet/AO3400A.pdf)",
+      "parameters": [
+        {
+          "id": 101,
+          "name": "漏源电压",
+          "symbol": "Vds",
+          "unit": "V",
+          "value_text": null,
+          "value_typ": 30,
+          "value_min": null,
+          "value_max": null,
+          "group": null
+        },
+        {
+          "id": 102,
+          "name": "连续漏极电流",
+          "symbol": "Id",
+          "unit": "A",
+          "value_text": null,
+          "value_typ": 5.7,
+          "value_min": null,
+          "value_max": null,
+          "group": null
+        },
+        {
+          "id": 103,
+          "name": "导通电阻",
+          "symbol": "Rds(on)",
+          "unit": "mΩ",
+          "value_text": null,
+          "value_typ": 28,
+          "value_min": null,
+          "value_max": null,
+          "group": null
+        },
+        {
+          "id": 104,
+          "name": "栅极阈值电压",
+          "symbol": "Vgs(th)",
+          "unit": "V",
+          "value_text": null,
+          "value_typ": 1.4,
+          "value_min": null,
+          "value_max": null,
+          "group": null
+        },
+        {
+          "id": 1010,
+          "name": "现存数量",
+          "symbol": "QTY",
+          "unit": "个",
+          "value_text": null,
+          "value_typ": 150,
+          "value_min": null,
+          "value_max": null,
+          "group": "库存"
+        }
+      ],
+      "partLots": [],
+      "total_instock": 0,
+      "lastModified": "2026-12-16T06:00:00+00:00"
+    }
+  ]
+}
