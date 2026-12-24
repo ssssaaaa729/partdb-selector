@@ -57,6 +57,7 @@ class LocationStock(BaseModel):
     origin: Literal["lots", "note"] = "note"
     stock_state: Literal["known", "unknown", "missing", "invalid"] = "unknown"
     instock_unknown: bool = False
+    quantity_unit: Literal["piece", "unsupported", "unverified"] = "unverified"
 
 
 class PartSummary(BaseModel):
@@ -93,6 +94,9 @@ class PartStock(BaseModel):
     stock_stale: bool = True
     stock_revision: str = "0"
     stock_error: str | None = None
+    stock_write_enabled: bool = False
+    stock_write_reason: str | None = "安全写入能力尚未验证，暂不开放数量提交"
+    pending_record_ids: list[int] = Field(default_factory=list)
 
 
 class PartDetail(PartSummary, PartStock):
@@ -184,3 +188,32 @@ class MetaResponse(BaseModel):
     counts: CategoryCounts = Field(default_factory=CategoryCounts)
     partdb_public_url: str
     compare_limit: int = 4
+
+
+MAX_SAFE_INTEGER = 9_007_199_254_740_991
+
+
+class StockMovementCommand(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    operation_id: str = Field(pattern=r"^[A-Za-z0-9_-]{16,80}$")
+    record_id: int = Field(strict=True, gt=0, le=MAX_SAFE_INTEGER)
+    direction: Literal["take", "return"]
+    quantity: int = Field(strict=True, gt=0, le=MAX_SAFE_INTEGER)
+
+
+class StockMovementResult(BaseModel):
+    operation_id: str
+    part_id: int
+    record_id: int
+    direction: Literal["take", "return"]
+    quantity: int
+    status: Literal["succeeded", "rejected", "pending"]
+    code: str
+    message: str
+    created_at: str
+    updated_at: str
+    location: str | None = None
+    before_amount: int | None = None
+    after_amount: int | None = None
+    stock: PartStock | None = None

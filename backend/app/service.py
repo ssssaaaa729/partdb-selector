@@ -4,6 +4,7 @@ import asyncio
 import json
 import time
 from collections import defaultdict
+from contextlib import asynccontextmanager
 from dataclasses import replace
 from datetime import datetime, timezone
 from pathlib import Path
@@ -416,6 +417,28 @@ class CatalogService:
             source_loaded_at=self._iso(snapshot.loaded_at),
             warnings=snapshot.warnings,
         )
+
+    @asynccontextmanager
+    async def stock_mutation(self, part_id: int, record_id: int | None = None):
+        """Order observations around writes; NOT an upstream concurrency guarantee."""
+        async with self._stock_locks.setdefault(part_id, asyncio.Lock()):
+            try:
+                yield
+            finally:
+                # Never let a failed post-write read resurrect a pre-write balance.
+                self._stock_revision = max(self._stock_revision + 1, time.time_ns())
+                previous = self._stock_observations.get(part_id)
+                def mask(record: LocationStock) -> LocationStock:
+                    if record.stock_state != "known" or (record_id is not None and record.record_id != record_id):
+                        return record
+                    return record.model_copy(update={"amount": None, "stock_state": "invalid"})
+                self._stock_observations[part_id] = PartStock(
+                    id=part_id, stock_revision=str(self._stock_revision),
+                    stock_source_loaded_at=previous.stock_source_loaded_at if previous else None,
+                    locations=[mask(item) for item in previous.locations] if previous else [],
+                    stock_by_location=[mask(item) for item in previous.stock_by_location] if previous else [],
+                    stock_error="变动后的库存余额尚未核实",
+                )
 
     async def part_stock(self, part_id: int) -> PartStock:
         # Serialize source observations per part. A slow older source read must

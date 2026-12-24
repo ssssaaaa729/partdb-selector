@@ -8,6 +8,8 @@ import type {
   PartStock,
   SearchRequest,
   SearchResponse,
+  StockMovementCommand,
+  StockMovementResult,
 } from './types';
 
 const API_BASE = (import.meta.env.VITE_API_BASE || '/api').replace(/\/+$/, '');
@@ -78,6 +80,13 @@ export const api = {
     return request('/parts/search', {
       method: 'POST',
       body: JSON.stringify(body),
+    });
+  },
+  submitStockMovement(partId: number, command: StockMovementCommand): Promise<StockMovementResult> {
+    return request(`/parts/${partId}/stock-movements`, {
+      method: 'POST',
+      headers: { 'X-Selector-Stock-Command': '1' },
+      body: JSON.stringify(command),
     });
   },
   getPartStock(partId: number): Promise<PartStock> {

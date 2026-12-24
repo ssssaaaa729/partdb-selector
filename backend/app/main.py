@@ -20,7 +20,10 @@ from .models import (
     PartStock,
     SearchRequest,
     SearchResponse,
+    StockMovementCommand,
+    StockMovementResult,
 )
+from .movements import SafeStockWriter, StockMovementService, normalized_origin
 from .partdb import PartDBClient
 from .service import CatalogService
 
@@ -50,7 +53,7 @@ def _credentials_valid(header: str, expected_user: str, expected_password: str) 
     return username_ok and password_ok
 
 
-def create_app(settings: Settings | None = None) -> FastAPI:
+def create_app(settings: Settings | None = None, *, stock_writer: SafeStockWriter | None = None) -> FastAPI:
     settings = settings or Settings()
     logging.basicConfig(level=getattr(logging, settings.log_level.upper(), logging.INFO))
     logging.getLogger("httpx").setLevel(logging.WARNING)
@@ -69,6 +72,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 max_retries=settings.request_retries,
             )
         app.state.service = CatalogService(settings, client)
+        app.state.stock_movements = StockMovementService(settings, app.state.service, stock_writer)
         app.state.service.start()
         logger.info(
             "PartDB Selector ready (demo=%s, auth_mode=%s, docs=%s)",
@@ -160,11 +164,29 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.get("/api/parts/{part_id}/stock", response_model=PartStock)
     async def get_part_stock(request: Request, part_id: int) -> PartStock:
-        return await request.app.state.service.part_stock(part_id)
+        stock = await request.app.state.service.part_stock(part_id)
+        return await request.app.state.stock_movements.decorate(stock)
 
     @app.get("/api/parts/{part_id}", response_model=PartDetail)
     async def get_part(request: Request, part_id: int) -> PartDetail:
-        return await request.app.state.service.part_detail(part_id)
+        detail = await request.app.state.service.part_detail(part_id)
+        return await request.app.state.stock_movements.decorate(detail)
+
+    @app.post("/api/parts/{part_id}/stock-movements", response_model=StockMovementResult)
+    async def submit_stock_movement(request: Request, part_id: int, payload: StockMovementCommand):
+        # Basic auth is ambient in browsers; require an exact explicit origin plus
+        # a non-simple command header. Never trust arbitrary forwarded host/proto.
+        expected = normalized_origin(settings.stock_public_origin or str(request.base_url))
+        supplied = normalized_origin(request.headers.get("origin", ""))
+        if (not expected or not supplied or supplied != expected
+                or request.headers.get("x-selector-stock-command") != "1"
+                or request.headers.get("sec-fetch-site", "same-origin") not in {"same-origin", "none"}):
+            raise UpstreamError("stock_origin_denied", "数量提交必须来自本站确认页面", 403)
+        if part_id < 1 or part_id > 9_007_199_254_740_991:
+            raise UpstreamError("invalid_part_id", "器件编号无效", 422)
+        result = await request.app.state.stock_movements.submit(part_id, payload)
+        return JSONResponse(status_code=202 if result.status == "pending" else 200,
+                            content=result.model_dump(mode="json"))
 
     return app
 

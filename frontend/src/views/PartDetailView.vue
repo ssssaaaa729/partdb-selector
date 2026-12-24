@@ -3,6 +3,7 @@ import { computed, ref, watch } from 'vue';
 import { ElMessage } from 'element-plus';
 import { ArrowLeft, Check, Document, Location, Plus } from '@element-plus/icons-vue';
 import AppLoading from '../components/AppLoading.vue';
+import StockRecordActions from '../components/StockRecordActions.vue';
 import { api } from '../api';
 import type { PartDetail, PartStock } from '../types';
 import { useCompare } from '../stores/compare';
@@ -13,11 +14,23 @@ const detail = ref<PartDetail | null>(null);
 const loading = ref(true);
 const error = ref('');
 const stockRefreshing = ref(false);
+let stockGeneration = 0;
+let stockCommandsInFlight = 0;
+function commandStarted(): void { stockGeneration++; stockCommandsInFlight++; stockRefreshing.value = false; }
+function commandSettled(): void { stockGeneration++; stockCommandsInFlight = Math.max(0, stockCommandsInFlight - 1); }
+function unconfirmedBalance(recordId: number): void {
+  if (!detail.value) return;
+  const mask = (item: PartStock['locations'][number]) => item.record_id === recordId && item.stock_state === 'known'
+    ? { ...item, amount: null, stock_state: 'invalid' as const } : item;
+  detail.value = { ...detail.value, stock: null, stock_state: 'unavailable', stock_stale: true,
+    stock_error: '操作已确认成功，库存余额尚未核实，请勿重复提交',
+    locations: detail.value.locations.map(mask), stock_by_location: detail.value.stock_by_location.map(mask) };
+}
 let retryCurrentStock = () => {};
 const stockRequestError = ref('');
 const stockFields = ['stock', 'stock_source', 'stock_state', 'has_unknown_stock', 'locations',
   'stock_by_location', 'location_notes', 'stock_source_loaded_at', 'stock_stale',
-  'stock_revision', 'stock_error'] as const;
+  'stock_revision', 'stock_error', 'stock_write_enabled', 'stock_write_reason', 'pending_record_ids'] as const;
 
 function applyStock(stock: PartStock): void {
   if (!detail.value || stock.id !== detail.value.id) return;
@@ -51,6 +64,8 @@ const extraLocationNotes = computed(() => {
 });
 
 watch(() => props.id, (id, _previous, onCleanup) => {
+  stockGeneration++;
+  stockCommandsInFlight = 0;
   let active = true;
   let sequence = 0;
   let timer: ReturnType<typeof setInterval> | undefined;
@@ -62,19 +77,20 @@ watch(() => props.id, (id, _previous, onCleanup) => {
   const numericId = Number(id);
 
   async function refreshStock(force = false): Promise<void> {
-    if (!active || !detail.value || (document.hidden && !force)) return;
+    if (!active || !detail.value || stockCommandsInFlight > 0 || (document.hidden && !force)) return;
+    const generation = stockGeneration;
     const request = ++sequence;
     stockRefreshing.value = true;
     try {
       const stock = await api.getPartStock(numericId);
-      if (active && request === sequence) applyStock(stock);
+      if (active && request === sequence && generation === stockGeneration) applyStock(stock);
     } catch (err) {
-      if (active && request === sequence && detail.value) {
+      if (active && request === sequence && generation === stockGeneration && detail.value) {
         detail.value = { ...detail.value, stock_stale: true };
         stockRequestError.value = err instanceof Error ? err.message : '库存读取失败';
       }
     } finally {
-      if (active && request === sequence) stockRefreshing.value = false;
+      if (active && request === sequence && generation === stockGeneration) stockRefreshing.value = false;
     }
   }
 
@@ -247,6 +263,10 @@ function toggleCompare(): void {
                 <small v-else-if="location.record_id !== null">（记录 #{{ location.record_id }}）</small>
                 <small v-else>（记录 ID 不可用）</small>
               </span>
+              <StockRecordActions v-if="location.record_id !== null && location.origin === 'lots'"
+                :part="detail" :record-id="location.record_id"
+                @started="commandStarted" @settled="commandSettled" @stock="applyStock"
+                @unconfirmed-balance="unconfirmedBalance" />
             </li>
           </ul>
           <p v-else class="muted">未获取到库存记录。</p>

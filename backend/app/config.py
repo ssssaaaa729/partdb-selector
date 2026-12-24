@@ -31,6 +31,11 @@ class Settings(BaseSettings):
     request_retries: int = Field(default=2, ge=0, le=5, alias="SELECTOR_REQUEST_RETRIES")
     upstream_concurrency: int = Field(default=8, ge=1, le=32, alias="SELECTOR_UPSTREAM_CONCURRENCY")
 
+    # Fail closed: an env flag alone never installs a safe writer. See stock-movements.md.
+    stock_write_enabled: bool = Field(default=False, alias="SELECTOR_STOCK_WRITE_ENABLED")
+    stock_journal_path: str | None = Field(default=None, alias="SELECTOR_STOCK_JOURNAL_PATH")
+    stock_public_origin: str | None = Field(default=None, alias="SELECTOR_STOCK_PUBLIC_ORIGIN")
+
     # Caching and result sizes
     cache_ttl_seconds: int = Field(default=300, ge=1, le=3600, alias="SELECTOR_CACHE_TTL_SECONDS")
     page_size_default: int = Field(default=12, ge=1, le=50, alias="SELECTOR_PAGE_SIZE_DEFAULT")

@@ -38,6 +38,7 @@ export interface LocationStock {
   origin: 'lots' | 'note';
   stock_state: 'known' | 'unknown' | 'missing' | 'invalid';
   instock_unknown: boolean;
+  quantity_unit: 'piece' | 'unsupported' | 'unverified';
 }
 
 export interface PartSummary {
@@ -72,6 +73,9 @@ export interface PartStock {
   stock_stale: boolean;
   stock_revision: string;
   stock_error: string | null;
+  stock_write_enabled: boolean;
+  stock_write_reason: string | null;
+  pending_record_ids: number[];
 }
 
 export interface PartDetail extends PartSummary, PartStock {
@@ -164,4 +168,25 @@ export interface MetaResponse {
   };
   partdb_public_url: string;
   compare_limit: number;
+}
+
+
+export interface StockMovementCommand {
+  operation_id: string;
+  record_id: number;
+  direction: 'take' | 'return';
+  quantity: number;
+}
+
+export interface StockMovementResult extends StockMovementCommand {
+  part_id: number;
+  status: 'succeeded' | 'rejected' | 'pending';
+  code: string;
+  message: string;
+  created_at: string;
+  updated_at: string;
+  location: string | null;
+  before_amount: number | null;
+  after_amount: number | null;
+  stock: PartStock | null;
 }
