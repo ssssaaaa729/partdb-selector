@@ -12,8 +12,7 @@ export interface RecoveryEntry {
 }
 const pendingMessage = '正在核实本次操作结果，请勿重复提交；当前未自动重发';
 
-export function useStockOperationRecovery(partId: () => number, received: (result: StockMovementResult) => void,
-  started: () => void, settled: () => void) {
+export function useStockOperationRecovery(partId: () => number, received: (result: StockMovementResult) => void) {
   const entries = ref<RecoveryEntry[]>([]);
   const checking = ref(false);
   const notice = ref('');
@@ -37,6 +36,9 @@ export function useStockOperationRecovery(partId: () => number, received: (resul
     entry.message = result.status === 'pending' ? pendingMessage
       : result.status === 'succeeded' && (!result.stock || result.stock.stock_stale)
         ? '操作已确认成功，库存余额尚未核实，请勿重复提交' : result.message;
+    if (result.status === 'rejected' && result.confirmed_amount !== null && result.confirmed_amount !== undefined) {
+      entry.message += `；本次实时校验确认可用 ${result.confirmed_amount} 个（${result.target_observed_at || '读取时间未提供'}），并非整个器件总量`;
+    }
     if (result.status !== 'pending') forgetOperation(result.operation_id);
     received(result);
   }
@@ -69,12 +71,20 @@ export function useStockOperationRecovery(partId: () => number, received: (resul
       checking.value = true;
       notice.value = '';
       controller = new AbortController();
-      const timeout = setTimeout(() => controller?.abort(), 15000);
-      started();
+      const round = controller;
+      async function read<T>(request: (signal: AbortSignal) => Promise<T>): Promise<T> {
+        const child = new AbortController();
+        const cancel = () => child.abort();
+        round.signal.addEventListener('abort', cancel, { once: true });
+        if (round.signal.aborted) child.abort();
+        const timeout = setTimeout(cancel, 15000);
+        try { return await request(child.signal); }
+        finally { clearTimeout(timeout); round.signal.removeEventListener('abort', cancel); }
+      }
       try {
         // Discovery restores other-client locks and records absent from today's lots.
         try {
-          const discovered = await api.getPendingStockOperations(id, controller.signal);
+          const discovered = await read(signal => api.getPendingStockOperations(id, signal));
           if (!active) return;
           for (const result of discovered) {
             if (validOperation(result) && result.part_id === id && result.status === 'pending') {
@@ -88,25 +98,30 @@ export function useStockOperationRecovery(partId: () => number, received: (resul
           if (!active) return;
           notice.value = '待确认操作发现暂不可用；保留已有保护，不代表本次未执行';
         }
-        for (const entry of [...entries.value]) {
-          if (!active || controller.signal.aborted) break;
-          if (entry.status !== 'pending') continue;
-          try {
-            const result = await api.getStockOperation(entry.command.operation_id, controller.signal);
-            if (!active) return;
-            accept(result);
-          } catch (error) {
-            if (!active) return;
-            entry.message = error instanceof ApiError && error.status === 404
-              ? `${pendingMessage}。服务端暂未找到此标识，不能据此确认未执行，请保留标识联系维护者`
-              : `${pendingMessage}。暂时无法取得可信结果，请稍后继续核实`;
+        // Bounded parallel workers, each request has its own budget. A slow
+        // first operation cannot consume the timeout of every later operation.
+        const pending = entries.value.filter(entry => entry.status === 'pending');
+        let cursor = 0;
+        async function worker(): Promise<void> {
+          while (active && !round.signal.aborted) {
+            const entry = pending[cursor++];
+            if (!entry) return;
+            try {
+              const result = await read(signal => api.getStockOperation(entry.command.operation_id, signal));
+              if (!active || round.signal.aborted) return;
+              accept(result);
+            } catch (error) {
+              if (!active || round.signal.aborted) return;
+              entry.message = error instanceof ApiError && error.status === 404
+                ? `${pendingMessage}。服务端暂未找到此标识，不能据此确认未执行，请保留标识联系维护者`
+                : `${pendingMessage}。暂时无法取得可信结果，请稍后继续核实`;
+            }
           }
         }
+        await Promise.all(Array.from({ length: Math.min(3, pending.length) }, () => worker()));
       } finally {
-        clearTimeout(timeout);
         inFlight = false;
         if (active) {
-          settled();
           checking.value = false;
           updatePause();
           if (!paused.value) timer = setTimeout(() => void poll(), resumeRequested ? 0 : 10000);

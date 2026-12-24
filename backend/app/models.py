@@ -216,4 +216,7 @@ class StockMovementResult(BaseModel):
     location: str | None = None
     before_amount: int | None = None
     after_amount: int | None = None
+    # A live target read for business rejection, not a reconstructed part total.
+    confirmed_amount: int | None = Field(default=None, strict=True, ge=0, le=MAX_SAFE_INTEGER)
+    target_observed_at: str | None = None
     stock: PartStock | None = None

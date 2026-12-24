@@ -41,6 +41,7 @@ from .models import (
     SearchResponse,
 )
 from .partdb import PartDBClient
+from .stock_observations import StockObservationStore
 
 DEMO_CATALOG_PATH = Path(__file__).resolve().parent / "data" / "demo_catalog.json"
 
@@ -61,9 +62,18 @@ class CatalogService:
         self._refresh_task: asyncio.Task[None] | None = None
         self._last_refresh_error = False
         self._stock_observations: dict[int, PartStock] = {}
-        self._stock_locks: dict[int, asyncio.Lock] = {}
-        self._stock_revision = 0
         self._stock_failures: set[int] = set()
+        observation_path = settings.stock_observation_path
+        if observation_path is None:
+            observation_path = (str(Path(settings.stock_journal_path).with_suffix(".observations.sqlite3")) if settings.stock_journal_path
+                                else ":memory:" if settings.demo_mode
+                                else str(Path(__file__).resolve().parents[2] / "runtime" / "stock-observations.sqlite3"))
+        if (settings.stock_journal_path and observation_path != ":memory:"
+                and Path(observation_path).resolve() == Path(settings.stock_journal_path).resolve()):
+            raise RuntimeError("观察协调数据库必须与操作流水分文件，避免跨事务死锁")
+        if observation_path == ":memory:" and not settings.demo_mode:
+            raise RuntimeError("真实库存观察不能使用进程内协调")
+        self._stock_store = StockObservationStore(observation_path, settings.partdb_base_url.rstrip("/"))
 
     async def aclose(self) -> None:
         if self._refresh_task is not None and not self._refresh_task.done():
@@ -74,6 +84,7 @@ class CatalogService:
                 pass
         if self.client is not None:
             await self.client.aclose()
+        self._stock_store.close()
 
     def _load_demo_raw(self) -> dict[str, Any]:
         return json.loads(DEMO_CATALOG_PATH.read_text(encoding="utf-8"))
@@ -343,14 +354,7 @@ class CatalogService:
         ).casefold()
 
     def _search_snapshot(self, snapshot: Snapshot) -> Snapshot:
-        """Overlay serialized detail observations BEFORE filtering/pagination.
-
-        A collection response has no per-part upstream revision. Even a later
-        directory load cannot prove that it supersedes a confirmed detail read.
-        Only another serialized part_stock read can replace that observation;
-        stock may legitimately increase, decrease or change counting mode.
-        Never mutate the shared directory (an in-flight refresh can replace it).
-        """
+        """Overlay shared, ordered observations BEFORE membership/order/pagination."""
         def locations(values: list[LocationStock]) -> list[LocationValue]:
             return [LocationValue(**{
                 key: getattr(value, key) for key in LocationValue.__dataclass_fields__
@@ -376,7 +380,21 @@ class CatalogService:
         return replace(snapshot, parts=parts, stale=stale)
 
     async def search(self, request: SearchRequest) -> SearchResponse:
-        snapshot = self._search_snapshot(await self.get_snapshot())
+        snapshot = await self.get_snapshot()
+        # A directory collection has no source version. Revalidate all observed
+        # parts at the source on each search rather than pinning a detail forever.
+        # Hold the shared barrier across revalidation AND snapshot construction.
+        async with self._stock_store.ordered() as db:
+            self._stock_observations = self._stock_store.load(db)
+            self._stock_failures = self._stock_store.failures(db)
+            for part in snapshot.parts:
+                if part.id in self._stock_observations or part.id in self._stock_failures:
+                    try:
+                        await self._observe_stock(part.id, db)
+                    except (UpstreamError, ResourceNotFound):
+                        pass  # Initial failed read: directory value is stale, not zero.
+            self._stock_failures = self._stock_store.failures(db)
+            snapshot = self._search_snapshot(snapshot)
         if request.category_id is not None and request.category_id not in snapshot.category_subtree:
             raise ResourceNotFound("分类不存在")
         category_ids = set(snapshot.category_subtree[request.category_id]) if request.category_id is not None else None
@@ -455,46 +473,68 @@ class CatalogService:
 
     @asynccontextmanager
     async def stock_mutation(self, part_id: int, record_id: int | None = None):
-        """Order observations around writes; NOT an upstream concurrency guarantee."""
-        async with self._stock_locks.setdefault(part_id, asyncio.Lock()):
+        """Shared read/write barrier, NOT proof of upstream atomicity.
+
+        Callers mark changed/ambiguous only; a proven rejection changes no balance.
+        Commit the conservative mask even if writing the operation journal fails.
+        """
+        failure = None
+        async with self._stock_store.ordered() as db:
+            state = {"invalidate": False}
+            self._stock_observations = self._stock_store.load(db)
             try:
-                yield
+                yield state
+            except BaseException as exc:
+                failure = exc
             finally:
-                # Never let a failed post-write read resurrect a pre-write balance.
-                self._stock_revision = max(self._stock_revision + 1, time.time_ns())
-                previous = self._stock_observations.get(part_id)
-                def mask(record: LocationStock) -> LocationStock:
-                    if record.stock_state != "known" or (record_id is not None and record.record_id != record_id):
-                        return record
-                    return record.model_copy(update={"amount": None, "stock_state": "invalid"})
-                self._stock_observations[part_id] = PartStock(
-                    id=part_id, stock_revision=str(self._stock_revision),
-                    stock_source=previous.stock_source if previous else "unknown",
-                    has_unknown_stock=previous.has_unknown_stock if previous else False,
-                    location_notes=previous.location_notes if previous else [],
-                    stock_source_loaded_at=previous.stock_source_loaded_at if previous else None,
-                    locations=[mask(item) for item in previous.locations] if previous else [],
-                    stock_by_location=[mask(item) for item in previous.stock_by_location] if previous else [],
-                    stock_error="变动后的库存余额尚未核实",
-                )
+                if state["invalidate"]:
+                    previous = self._stock_observations.get(part_id)
+                    def mask(record: LocationStock) -> LocationStock:
+                        if record.stock_state != "known" or (record_id is not None and record.record_id != record_id):
+                            return record
+                        return record.model_copy(update={"amount": None, "stock_state": "invalid"})
+                    stock = PartStock(
+                        id=part_id,
+                        stock_source=previous.stock_source if previous else "unknown",
+                        has_unknown_stock=previous.has_unknown_stock if previous else False,
+                        location_notes=previous.location_notes if previous else [],
+                        stock_source_loaded_at=previous.stock_source_loaded_at if previous else None,
+                        locations=[mask(item) for item in previous.locations] if previous else [],
+                        stock_by_location=[mask(item) for item in previous.stock_by_location] if previous else [],
+                        stock_error="变动后的库存余额尚未核实",
+                    )
+                    self._stock_observations[part_id] = self._stock_store.save(db, stock)
+        if failure is not None:
+            raise failure
+
+    async def _observe_stock(self, part_id: int, db) -> PartStock:
+        advance = True
+        try:
+            observation = await self._read_part_stock(part_id)
+            self._stock_store.clear_failure(db, part_id)
+        except (UpstreamError, ResourceNotFound) as exc:
+            self._stock_store.failed(db, part_id, getattr(exc, "message", "库存记录暂不可用"))
+            advance = False
+            previous = self._stock_observations.get(part_id)
+            if previous is None:
+                raise
+            observation = previous.model_copy(update={"stock_stale": True,
+                "stock_error": getattr(exc, "message", "库存记录暂不可用")})
+        observation = self._stock_store.save(db, observation, advance=advance)
+        self._stock_observations[part_id] = observation
+        return observation
 
     async def part_stock(self, part_id: int) -> PartStock:
-        # Serialize source observations per part. A slow older source read must
-        # never replace a newer observation, even when HTTP responses reorder.
-        async with self._stock_locks.setdefault(part_id, asyncio.Lock()):
+        failure = None
+        async with self._stock_store.ordered() as db:
+            self._stock_observations = self._stock_store.load(db)
             try:
-                observation = await self._read_part_stock(part_id)
-            except UpstreamError as exc:
-                self._stock_failures.add(part_id)
-                previous = self._stock_observations.get(part_id)
-                if previous is None:
-                    raise
-                retained = previous.model_copy(update={"stock_stale": True, "stock_error": exc.message})
-                self._stock_observations[part_id] = retained
-                return retained
-            self._stock_failures.discard(part_id)
-            self._stock_observations[part_id] = observation
-            return observation
+                observation = await self._observe_stock(part_id, db)
+            except (UpstreamError, ResourceNotFound) as exc:
+                failure = exc
+        if failure is not None:
+            raise failure
+        return observation
 
     async def _read_part_stock(self, part_id: int) -> PartStock:
         if self.settings.demo_mode:
@@ -521,16 +561,16 @@ class CatalogService:
             raw_storage_locations=storage,
             param_map={}, rules=self.rules, loaded_at=loaded_at,
         ).parts[0]
-        if normalized.id != part_id or normalized.stock_state == "unavailable":
+        if normalized.id != part_id:
             raise UpstreamError("upstream_bad_response", "Part-DB 库存数据不完整或无法解析", 502)
-        self._stock_revision = max(self._stock_revision + 1, time.time_ns())
         fields = self._summary_fields(normalized)
         return PartStock(
             **fields,
             stock_by_location=[LocationStock(**vars(item)) for item in normalized.stock_by_location],
             location_notes=normalized.location_notes,
-            stock_source_loaded_at=self._iso(loaded_at), stock_stale=False,
-            stock_revision=str(self._stock_revision),
+            stock_source_loaded_at=self._iso(loaded_at),
+            stock_stale=normalized.stock_state == "unavailable",
+            stock_error="部分库存记录缺失或无法解析；正常记录仍可查看" if normalized.stock_state == "unavailable" else None,
         )
 
     async def part_detail(self, part_id: int) -> PartDetail:

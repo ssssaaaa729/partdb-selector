@@ -34,6 +34,9 @@ class Settings(BaseSettings):
     # Fail closed: an env flag alone never installs a safe writer. See stock-movements.md.
     stock_write_enabled: bool = Field(default=False, alias="SELECTOR_STOCK_WRITE_ENABLED")
     stock_journal_path: str | None = Field(default=None, alias="SELECTOR_STOCK_JOURNAL_PATH")
+    # Only same-host workers sharing one local observation database are supported.
+    stock_observation_topology: Literal["single_host"] = Field(default="single_host", alias="SELECTOR_STOCK_OBSERVATION_TOPOLOGY")
+    stock_observation_path: str | None = Field(default=None, alias="SELECTOR_STOCK_OBSERVATION_PATH")
     stock_public_origin: str | None = Field(default=None, alias="SELECTOR_STOCK_PUBLIC_ORIGIN")
 
     # Caching and result sizes

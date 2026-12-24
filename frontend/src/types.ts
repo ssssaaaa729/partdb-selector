@@ -189,4 +189,6 @@ export interface StockMovementResult extends StockMovementCommand {
   before_amount: number | null;
   after_amount: number | null;
   stock: PartStock | null;
+  confirmed_amount?: number | null;
+  target_observed_at?: string | null;
 }

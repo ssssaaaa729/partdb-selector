@@ -113,7 +113,9 @@ async function submit(): Promise<void> {
     } else if (result.status === 'pending') {
       message.value = '正在核实本次操作结果，请勿重复提交；当前未自动重发';
     } else {
-      message.value = result.message;
+      message.value = result.confirmed_amount !== null && result.confirmed_amount !== undefined
+        ? `${result.message}；本次实时校验确认可用 ${result.confirmed_amount} 个（${result.target_observed_at || '读取时间未提供'}），并非整个器件总量`
+        : result.message;
       // A new click is a new explicitly confirmed command; never reuse an ID with changed input.
       operationId.value = '';
     }

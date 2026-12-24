@@ -21,46 +21,42 @@ let stockCommandsInFlight = 0;
 let deferredRecoveryResults: StockMovementResult[] = [];
 function commandStarted(): void { stockGeneration++; stockCommandsInFlight++; stockRefreshing.value = false; }
 function commandSettled(): void { stockGeneration++; stockCommandsInFlight = Math.max(0, stockCommandsInFlight - 1); }
-function unconfirmedBalance(recordId: number): void {
-  if (!detail.value) return;
-  const mask = (item: PartStock['locations'][number]) => item.record_id === recordId && item.stock_state === 'known'
-    ? { ...item, amount: null, stock_state: 'invalid' as const } : item;
-  detail.value = { ...detail.value, stock: null, stock_state: 'unavailable', stock_stale: true,
-    stock_error: '操作已确认成功，库存余额尚未核实，请勿重复提交',
-    locations: detail.value.locations.map(mask), stock_by_location: detail.value.stock_by_location.map(mask) };
-  rememberStock(detail.value);
-}
 let retryCurrentStock = () => {};
 const stockRequestError = ref('');
 const stockFields = ['stock', 'stock_source', 'stock_state', 'has_unknown_stock', 'locations',
   'stock_by_location', 'location_notes', 'stock_source_loaded_at', 'stock_stale',
   'stock_revision', 'stock_error', 'stock_write_enabled', 'stock_write_reason', 'pending_record_ids'] as const;
 
-function applyStock(stock: PartStock): void {
-  if (!detail.value || stock.id !== detail.value.id) return;
-  if (BigInt(stock.stock_revision) < BigInt(detail.value.stock_revision)) return;
+function applyStock(stock: PartStock): boolean {
+  if (!detail.value || stock.id !== detail.value.id) return false;
+  if (BigInt(stock.stock_revision) < BigInt(detail.value.stock_revision)) return false;
   const next = { ...detail.value };
   for (const field of stockFields) (next as Record<string, unknown>)[field] = stock[field];
   detail.value = next;
   rememberStock(stock);
   stockRequestError.value = '';
+  return true;
 }
 
 function recoveredResult(result: StockMovementResult): void {
   if (!detail.value) { deferredRecoveryResults.push(result); return; }
-  stockGeneration++; // Discard reads issued before this result was established.
-  stockRefreshing.value = false;
-  if (result.stock) applyStock(result.stock);
-  else if (detail.value && result.status !== 'pending') {
+  // A result notice is independent of accepting its inventory observation.
+  // Never promote a stale/no-stock receipt to the current observation revision.
+  const accepted = result.stock ? applyStock(result.stock) : false;
+  if (accepted) {
+    stockGeneration++;
+    stockRefreshing.value = false;
+  }
+  if (result.status !== 'pending') {
     detail.value = { ...detail.value,
       pending_record_ids: detail.value.pending_record_ids.filter(id => id !== result.record_id) };
   }
-  if (result.status === 'succeeded' && (!result.stock || result.stock.stock_stale)) {
-    unconfirmedBalance(result.record_id);
+  if (result.status === 'succeeded' && !result.stock) {
+    stockRequestError.value = '操作已确认成功；回执没有可排序的余额观察，请刷新核实库存';
+    retryCurrentStock();
   }
 }
-const recovery = useStockOperationRecovery(() => Number(props.id), recoveredResult,
-  () => { stockGeneration++; }, () => { stockGeneration++; stockRefreshing.value = false; });
+const recovery = useStockOperationRecovery(() => Number(props.id), recoveredResult);
 function discoverPending(recordId: number): void {
   if (detail.value && !detail.value.pending_record_ids.includes(recordId)) {
     detail.value = { ...detail.value, pending_record_ids: [...detail.value.pending_record_ids, recordId] };

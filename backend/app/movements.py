@@ -125,6 +125,8 @@ def apply_receipt(result: StockMovementResult, receipt: StockWriteReceipt) -> St
     if receipt.status == "succeeded":
         if receipt.code != "ok" or not receipt.location or not receipt.location.strip():
             raise ValueError("incomplete receipt")
+        if receipt.before_amount is None or receipt.after_amount is None:
+            raise ValueError("missing proven historical amounts")
         if receipt.before_amount is not None and receipt.after_amount is not None:
             delta = -result.quantity if result.direction == "take" else result.quantity
             if receipt.after_amount != receipt.before_amount + delta:
@@ -329,7 +331,8 @@ class StockMovementService:
                 verified = apply_receipt(result, receipt)
                 if verified.status != "pending":
                     # Orders subsequent inventory observations; never executes a write.
-                    async with self.catalog.stock_mutation(result.part_id, result.record_id):
+                    async with self.catalog.stock_mutation(result.part_id, result.record_id) as barrier:
+                        barrier["invalidate"] = verified.status == "succeeded"
                         self.journal.save(verified, receipt.evidence_reference)
             except Exception:
                 # A missing lookup result is NOT proof that execute never happened.
@@ -370,12 +373,17 @@ class StockMovementService:
         except Exception:
             result = reject("target_unavailable")
         if result.status == "rejected":
+            if (result.code in {"insufficient_stock", "quantity_overflow"}
+                    and target.part_id == part_id and target.record_id == command.record_id):
+                result = result.model_copy(update={"location": target.location,
+                    "confirmed_amount": target.amount, "target_observed_at": now()})
             self.journal.save(result)
             return await self.with_current_stock(result)
 
         # The journal claim already protects duplicate submissions across processes.
-        # This lock ONLY orders local read responses; the adapter provides atomicity.
-        async with self.catalog.stock_mutation(part_id, command.record_id):
+        # This shared barrier orders observations; the adapter provides atomicity.
+        async with self.catalog.stock_mutation(part_id, command.record_id) as barrier:
+            barrier["invalidate"] = True
             evidence = None
             try:
                 receipt = await asyncio.wait_for(self.writer.execute(part_id, command, target),
@@ -385,6 +393,7 @@ class StockMovementService:
             except Exception:
                 # Could have committed. Never log raw exception/receipt or retry a write.
                 result = result.model_copy(update={"updated_at": now()})
+            barrier["invalidate"] = result.status != "rejected"
             # If this durable save fails the PRE-SEND pending row remains protective.
             result = self.journal.save(result, evidence)
         return await self.with_current_stock(result)
