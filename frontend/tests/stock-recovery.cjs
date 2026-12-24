@@ -2,7 +2,7 @@
 // Run centrally against an already-started Vite server; never contacts Part-DB.
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { chromium } = require(process.env.PLAYWRIGHT_MODULE_PATH || 'playwright');
+const { chromium } = require('./helpers/local-browser.cjs');
 const base = process.env.SELECTOR_TEST_URL || 'http://127.0.0.1:5173';
 const storagePrefix = 'selector.stock-operation.v1.';
 
@@ -83,8 +83,12 @@ async function setup() {
     await row().getByRole('button', { name: '领用', exact: true }).click();
     await page.getByRole('dialog').getByLabel('操作数量').fill('2');
     await page.getByRole('button', { name: '确认领用', exact: true }).click();
-    await page.locator('.stock-operation-recovery article').waitFor();
+    await page.locator('.stock-operation-recovery article[data-operation-status="pending"]').waitFor();
     await page.getByRole('dialog').getByText('正在核实本次操作结果，请勿重复提交；当前未自动重发', { exact: true }).first().waitFor();
+    // Recovery is outside the modal: close it as a user would, never force-click
+    // through the overlay. Closing must not clear the pending operation.
+    await page.getByRole('dialog').getByRole('button', { name: '关闭', exact: true }).click();
+    await page.getByRole('dialog').waitFor({ state: 'hidden' });
   }
   async function retry() {
     const response = page.waitForResponse('**/api/stock-operations/*');
@@ -216,7 +220,6 @@ test('可信未执行后允许重新确认新操作，不自动补偿或复用ID
     assert.equal(state.amount, 8);
     assert.equal(state.posts.length, 1);
     assert.equal(await row().getByRole('button', { name: '领用', exact: true }).isEnabled(), true);
-    await page.getByRole('dialog').getByRole('button', { name: '取消', exact: true }).click();
     state.executeRejected = false;
     state.verdict = 'pending';
     await submit();

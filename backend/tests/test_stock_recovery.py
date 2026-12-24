@@ -146,13 +146,19 @@ def test_restart_same_database_shared_client_lock_and_disable_new_writes(monkeyp
         with command_site(monkeypatch, tmp_path, writer) as (second, _, _):
             assert post(second, command()).status_code == 409
             assert post(second, payload).json()['status'] == 'pending'
-            assert second.get('/api/parts/77').json()['pending_record_ids'] == [501]
+            detail = second.get('/api/parts/77')
+            assert detail.status_code == 200
+            assert detail.json()['pending_record_ids'] == [501]
     # Restart without a verified adapter: read-only recovery must retain protection.
     with command_site(monkeypatch, tmp_path, writer, enabled=False) as (client, _, app):
         app.state.stock_movements.writer = None
         stock = client.get('/api/parts/77/stock').json()
         assert stock['pending_record_ids'] == [501]
         assert stock['stock_write_enabled'] is False
+        detail = client.get('/api/parts/77')
+        assert detail.status_code == 200
+        assert detail.json()['pending_record_ids'] == [501]
+        assert detail.json()['stock_write_enabled'] is False
         assert query(client, payload).json()['status'] == 'pending'
         assert post(client, command()).status_code == 503
         app.state.stock_movements.writer = writer  # Explicit server injection, not a public switch.

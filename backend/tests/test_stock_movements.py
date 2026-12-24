@@ -116,6 +116,11 @@ def command_site(monkeypatch, tmp_path, writer=None, *, enabled=True, auth_mode=
                      "storage_location": {"id": target.record_id, "name": target.location}}
                     for target in writer.targets.values() if target.part_id == 77]
             return httpx.Response(200, json={"id": 77, "name": "AD8000", "partLots": lots})
+        if request.url.path == "/api/parts":
+            # Detail first resolves the part from the catalog. An empty catalog
+            # falsely turns recovery's detail assertion into a 404/KeyError.
+            return httpx.Response(200, json={"hydra:member": [
+                {"id": 77, "name": "AD8000"}], "hydra:totalItems": 1})
         return httpx.Response(200, json={"hydra:member": [], "hydra:totalItems": 0})
 
     monkeypatch.setattr(main, "PartDBClient", lambda *args, **kwargs:

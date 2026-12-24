@@ -28,3 +28,6 @@ npm-debug.log*
 *.sqlite3
 *.sqlite3-wal
 *.sqlite3-shm
+
+# local acceptance logs, never production evidence
+.stock-acceptance/

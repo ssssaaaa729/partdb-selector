@@ -2,7 +2,7 @@
 // API routes are controlled fixtures, NOT proof of a real upstream's atomicity.
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { chromium } = require(process.env.PLAYWRIGHT_MODULE_PATH || 'playwright');
+const { chromium } = require('./helpers/local-browser.cjs');
 
 async function setup() {
   const browser = await chromium.launch({ headless: true,
