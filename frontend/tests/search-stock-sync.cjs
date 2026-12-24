@@ -2,7 +2,7 @@
 // The API is a controlled fixture; backend ordering/filtering has separate tests.
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { chromium } = require(process.env.PLAYWRIGHT_MODULE_PATH || 'playwright');
+const { chromium } = require('./helpers/local-browser.cjs');
 const base = process.env.SELECTOR_TEST_URL || 'http://127.0.0.1:5173';
 
 async function setup(query = '', extraCount = 0) {

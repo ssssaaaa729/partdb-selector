@@ -1,6 +1,6 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { chromium } = require(process.env.PLAYWRIGHT_MODULE_PATH || 'playwright');
+const { chromium } = require('./helpers/local-browser.cjs');
 
 test('详情库存定时检查、恢复可见、失败重试与乱序保护', async () => {
   const browser = await chromium.launch({ headless: true, executablePath: process.env.SELECTOR_TEST_BROWSER || undefined });
