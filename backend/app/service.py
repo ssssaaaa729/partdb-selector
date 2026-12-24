@@ -34,6 +34,7 @@ from .models import (
     ParameterView,
     PartDetail,
     PartSummary,
+    PartStock,
     SearchRequest,
     SearchResponse,
 )
@@ -57,6 +58,9 @@ class CatalogService:
         self._expires_at = 0.0
         self._refresh_task: asyncio.Task[None] | None = None
         self._last_refresh_error = False
+        self._stock_observations: dict[int, PartStock] = {}
+        self._stock_locks: dict[int, asyncio.Lock] = {}
+        self._stock_revision = 0
 
     async def aclose(self) -> None:
         if self._refresh_task is not None and not self._refresh_task.done():
@@ -413,6 +417,57 @@ class CatalogService:
             warnings=snapshot.warnings,
         )
 
+    async def part_stock(self, part_id: int) -> PartStock:
+        # Serialize source observations per part. A slow older source read must
+        # never replace a newer observation, even when HTTP responses reorder.
+        async with self._stock_locks.setdefault(part_id, asyncio.Lock()):
+            try:
+                observation = await self._read_part_stock(part_id)
+            except UpstreamError as exc:
+                previous = self._stock_observations.get(part_id)
+                if previous is None:
+                    raise
+                return previous.model_copy(update={"stock_stale": True, "stock_error": exc.message})
+            self._stock_observations[part_id] = observation
+            return observation
+
+    async def _read_part_stock(self, part_id: int) -> PartStock:
+        if self.settings.demo_mode:
+            demo = self._load_demo_raw()
+            raw = next((part for part in demo["parts"] if part["id"] == part_id), None)
+            if raw is None:
+                raise ResourceNotFound("未找到该器件")
+            storage = demo.get("storage_locations", [])
+        else:
+            if self.client is None:
+                raise RuntimeError("Part-DB 客户端未初始化")
+            raw = await self.client.get_part(part_id)
+            # Preserve resolved paths for IRI-only references without coupling
+            # stock freshness to a background catalog snapshot.
+            storage = [
+                {"id": item.location_id, "full_path": item.location}
+                for part in self._snapshot.parts if part.id == part_id
+                for item in part.stock_by_location if item.location_id is not None
+            ] if self._snapshot is not None else []
+        loaded_at = datetime.now(timezone.utc)
+        normalized = build_snapshot(
+            raw_categories=[], raw_footprints=[],
+            raw_parts=[{key: raw[key] for key in ("id", "@id", "partLots", "total_instock", "comment") if key in raw}],
+            raw_storage_locations=storage,
+            param_map={}, rules=self.rules, loaded_at=loaded_at,
+        ).parts[0]
+        if normalized.id != part_id or normalized.stock_state == "unavailable":
+            raise UpstreamError("upstream_bad_response", "Part-DB 库存数据不完整或无法解析", 502)
+        self._stock_revision = max(self._stock_revision + 1, time.time_ns())
+        fields = self._summary_fields(normalized)
+        return PartStock(
+            **fields,
+            stock_by_location=[LocationStock(**vars(item)) for item in normalized.stock_by_location],
+            location_notes=normalized.location_notes,
+            stock_source_loaded_at=self._iso(loaded_at), stock_stale=False,
+            stock_revision=str(self._stock_revision),
+        )
+
     async def part_detail(self, part_id: int) -> PartDetail:
         snapshot = await self.get_snapshot()
         record = next((part for part in snapshot.parts if part.id == part_id), None)
@@ -433,6 +488,11 @@ class CatalogService:
                 "manufacturer_url": record.manufacturer_url,
             }
         )
+        try:
+            stock = await self.part_stock(part_id)
+        except UpstreamError as exc:
+            stock = PartStock(id=part_id, stock_error=exc.message)
+        fields.update(stock.model_dump())
         return PartDetail(**fields)
 
     async def filters(self, category_id: int) -> FiltersResponse:

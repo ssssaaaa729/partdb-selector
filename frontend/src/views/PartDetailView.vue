@@ -4,7 +4,7 @@ import { ElMessage } from 'element-plus';
 import { ArrowLeft, Check, Document, Location, Plus } from '@element-plus/icons-vue';
 import AppLoading from '../components/AppLoading.vue';
 import { api } from '../api';
-import type { PartDetail } from '../types';
+import type { PartDetail, PartStock } from '../types';
 import { useCompare } from '../stores/compare';
 
 const props = defineProps<{ id: string }>();
@@ -12,6 +12,21 @@ const compare = useCompare();
 const detail = ref<PartDetail | null>(null);
 const loading = ref(true);
 const error = ref('');
+const stockRefreshing = ref(false);
+let retryCurrentStock = () => {};
+const stockRequestError = ref('');
+const stockFields = ['stock', 'stock_source', 'stock_state', 'has_unknown_stock', 'locations',
+  'stock_by_location', 'location_notes', 'stock_source_loaded_at', 'stock_stale',
+  'stock_revision', 'stock_error'] as const;
+
+function applyStock(stock: PartStock): void {
+  if (!detail.value || stock.id !== detail.value.id) return;
+  if (BigInt(stock.stock_revision) < BigInt(detail.value.stock_revision)) return;
+  const next = { ...detail.value };
+  for (const field of stockFields) (next as Record<string, unknown>)[field] = stock[field];
+  detail.value = next;
+  stockRequestError.value = '';
+}
 
 const inCompare = computed(() => !!detail.value && compare.has(detail.value.id));
 const stockText = computed(() => {
@@ -35,24 +50,78 @@ const extraLocationNotes = computed(() => {
   return detail.value.location_notes.filter((note) => !lotLocations.has(note));
 });
 
-async function load(): Promise<void> {
+watch(() => props.id, (id, _previous, onCleanup) => {
+  let active = true;
+  let sequence = 0;
+  let timer: ReturnType<typeof setInterval> | undefined;
+  detail.value = null;
   loading.value = true;
   error.value = '';
-  const numericId = Number(props.id);
-  if (!Number.isFinite(numericId)) {
-    error.value = '无效的器件编号';
-    loading.value = false;
-    return;
+  stockRequestError.value = '';
+  stockRefreshing.value = false;
+  const numericId = Number(id);
+
+  async function refreshStock(force = false): Promise<void> {
+    if (!active || !detail.value || (document.hidden && !force)) return;
+    const request = ++sequence;
+    stockRefreshing.value = true;
+    try {
+      const stock = await api.getPartStock(numericId);
+      if (active && request === sequence) applyStock(stock);
+    } catch (err) {
+      if (active && request === sequence && detail.value) {
+        detail.value = { ...detail.value, stock_stale: true };
+        stockRequestError.value = err instanceof Error ? err.message : '库存读取失败';
+      }
+    } finally {
+      if (active && request === sequence) stockRefreshing.value = false;
+    }
   }
-  try {
-    detail.value = await api.getPart(numericId);
-  } catch (err) {
-    error.value = err instanceof Error ? err.message : '读取器件详情失败';
-    detail.value = null;
-  } finally {
-    loading.value = false;
+
+  function visible(): void {
+    if (document.hidden) {
+      sequence++;
+      stockRefreshing.value = false;
+      if (timer) clearInterval(timer);
+      timer = undefined;
+    } else {
+      void refreshStock();
+      if (!timer) timer = setInterval(() => void refreshStock(), 30_000);
+    }
   }
-}
+
+  async function load(): Promise<void> {
+    if (!Number.isSafeInteger(numericId) || numericId < 0) {
+      error.value = '无效的器件编号';
+      loading.value = false;
+      return;
+    }
+    try {
+      const part = await api.getPart(numericId);
+      if (!active) return;
+      detail.value = part;
+      document.addEventListener('visibilitychange', visible);
+      if (!document.hidden) {
+        void refreshStock();
+        timer = setInterval(() => void refreshStock(), 30_000);
+      }
+    } catch (err) {
+      if (active) error.value = err instanceof Error ? err.message : '读取器件详情失败';
+    } finally {
+      if (active) loading.value = false;
+    }
+  }
+
+  retryCurrentStock = () => void refreshStock(true);
+  onCleanup(() => {
+    active = false;
+    retryCurrentStock = () => {};
+    sequence++;
+    if (timer) clearInterval(timer);
+    document.removeEventListener('visibilitychange', visible);
+  });
+  void load();
+}, { immediate: true });
 
 function toggleCompare(): void {
   if (!detail.value) return;
@@ -60,7 +129,6 @@ function toggleCompare(): void {
   if (!result.ok) ElMessage.warning(result.reason || '对比列表已满');
 }
 
-watch(() => props.id, load, { immediate: true });
 </script>
 
 <template>
@@ -118,6 +186,13 @@ watch(() => props.id, load, { immediate: true });
         <span class="stock-card__label">库存数量</span>
         <strong class="stock-card__number" :class="{ 'stock-card__number--zero': detail.stock_state === 'known' && detail.stock === 0 }">{{ stockText }}</strong>
         <span class="stock-card__hint">{{ stockSourceText }}</span>
+        <span v-if="stockRefreshing" class="stock-card__hint" role="status">正在检查库存…</span>
+        <div v-if="detail.stock_stale || stockRequestError" class="stock-stale" role="status">
+          库存可能过期<span v-if="detail.stock_source_loaded_at">；上次成功读取：{{ new Date(detail.stock_source_loaded_at).toLocaleString() }}</span>
+          <span v-if="stockRequestError || detail.stock_error">；{{ stockRequestError || detail.stock_error }}</span>
+          <button type="button" :disabled="stockRefreshing" @click="retryCurrentStock">重试</button>
+        </div>
+        <span v-else-if="detail.stock_source_loaded_at" class="stock-card__hint">读取于 {{ new Date(detail.stock_source_loaded_at).toLocaleString() }}</span>
       </div>
     </header>
 

@@ -2043,3 +2043,20 @@ a {
     font-size: 38px;
   }
 }
+
+.stock-stale {
+  margin-top: 8px;
+  max-width: 260px;
+  color: #9a5b24;
+  font-size: 11px;
+  line-height: 1.5;
+}
+.stock-stale button {
+  margin-left: 6px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  text-decoration: underline;
+}
+.stock-stale button:disabled { opacity: .55; cursor: wait; }

@@ -5,6 +5,7 @@ import type {
   FootprintRef,
   MetaResponse,
   PartDetail,
+  PartStock,
   SearchRequest,
   SearchResponse,
 } from './types';
@@ -78,6 +79,9 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(body),
     });
+  },
+  getPartStock(partId: number): Promise<PartStock> {
+    return request(`/parts/${partId}/stock`);
   },
   getPart(partId: number): Promise<PartDetail> {
     return request(`/parts/${partId}`);

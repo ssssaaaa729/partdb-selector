@@ -104,6 +104,12 @@ class PartDBClient:
             raise UpstreamError("upstream_bad_response", "Part-DB 返回的数据格式不符合预期", 502)
         return data
 
+    async def get_part(self, part_id: int) -> dict[str, Any]:
+        data = await self._get_json(f"/api/parts/{int(part_id)}")
+        if not isinstance(data, dict):
+            raise UpstreamError("upstream_bad_response", "Part-DB 返回的器件数据格式不符合预期", 502)
+        return data
+
     async def get_parameter(self, parameter_id: int) -> dict[str, Any]:
         data = await self._get_json(f"/api/parameters/{int(parameter_id)}")
         if not isinstance(data, dict):

@@ -17,6 +17,7 @@ from .models import (
     FootprintRef,
     MetaResponse,
     PartDetail,
+    PartStock,
     SearchRequest,
     SearchResponse,
 )
@@ -156,6 +157,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.post("/api/parts/search", response_model=SearchResponse)
     async def search_parts(request: Request, payload: SearchRequest) -> SearchResponse:
         return await request.app.state.service.search(payload)
+
+    @app.get("/api/parts/{part_id}/stock", response_model=PartStock)
+    async def get_part_stock(request: Request, part_id: int) -> PartStock:
+        return await request.app.state.service.part_stock(part_id)
 
     @app.get("/api/parts/{part_id}", response_model=PartDetail)
     async def get_part(request: Request, part_id: int) -> PartDetail:

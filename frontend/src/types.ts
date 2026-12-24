@@ -59,7 +59,22 @@ export interface PartSummary {
   updated_at: string | null;
 }
 
-export interface PartDetail extends PartSummary {
+export interface PartStock {
+  id: number;
+  stock: number | null;
+  stock_source: PartSummary['stock_source'];
+  stock_state: PartSummary['stock_state'];
+  has_unknown_stock: boolean;
+  locations: LocationStock[];
+  stock_by_location: LocationStock[];
+  location_notes: string[];
+  stock_source_loaded_at: string | null;
+  stock_stale: boolean;
+  stock_revision: string;
+  stock_error: string | null;
+}
+
+export interface PartDetail extends PartSummary, PartStock {
   parameters: ParameterView[];
   stock_by_location: LocationStock[];
   location_notes: string[];
