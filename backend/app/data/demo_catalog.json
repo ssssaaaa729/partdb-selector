@@ -597,7 +597,19 @@
           "group": "库存"
         }
       ],
-      "partLots": [],
+      "partLots": [
+        {
+          "id": 10021,
+          "instock_unknown": true,
+          "storage_location": {
+            "@id": "/api/storage_locations/205",
+            "@type": "StorageLocation",
+            "id": 205,
+            "name": "F29 盒",
+            "full_path": "主货架 → F29 盒"
+          }
+        }
+      ],
       "total_instock": 0,
       "lastModified": "2026-12-16T06:00:00+00:00"
     },
@@ -724,7 +736,20 @@
           "group": "库存"
         }
       ],
-      "partLots": [],
+      "partLots": [
+        {
+          "id": 10031,
+          "amount": 0,
+          "instock_unknown": false,
+          "storage_location": {
+            "@id": "/api/storage_locations/206",
+            "@type": "StorageLocation",
+            "id": 206,
+            "name": "A1 盒",
+            "full_path": "主货架 → A1 盒"
+          }
+        }
+      ],
       "total_instock": 0,
       "lastModified": "2026-12-16T06:00:00+00:00"
     },
@@ -851,8 +876,32 @@
           "group": "库存"
         }
       ],
-      "partLots": [],
-      "total_instock": 0,
+      "partLots": [
+        {
+          "id": 10041,
+          "amount": 2,
+          "instock_unknown": false,
+          "storage_location": {
+            "@id": "/api/storage_locations/207",
+            "@type": "StorageLocation",
+            "id": 207,
+            "name": "D21 备用盒",
+            "full_path": "主货架 → D21 备用盒"
+          }
+        },
+        {
+          "id": 10042,
+          "instock_unknown": true,
+          "storage_location": {
+            "@id": "/api/storage_locations/201",
+            "@type": "StorageLocation",
+            "id": 201,
+            "name": "D21 盒",
+            "full_path": "主货架 → D21 盒"
+          }
+        }
+      ],
+      "total_instock": 2,
       "lastModified": "2026-12-16T06:00:00+00:00"
     },
     {
@@ -933,7 +982,8 @@
             "id": 201,
             "name": "D21 盒",
             "full_path": "主货架 → D21 盒"
-          }
+          },
+          "id": 10051
         },
         {
           "amount": 40,
@@ -944,7 +994,8 @@
             "id": 203,
             "name": "A3 盒",
             "full_path": "主货架 → A3 盒"
-          }
+          },
+          "id": 10052
         }
       ],
       "total_instock": 120,
@@ -1028,7 +1079,8 @@
             "id": 201,
             "name": "D21 盒",
             "full_path": "主货架 → D21 盒"
-          }
+          },
+          "id": 10061
         }
       ],
       "total_instock": 420,

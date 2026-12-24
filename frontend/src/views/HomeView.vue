@@ -159,7 +159,7 @@ onMounted(load);
         <dl class="fact-list">
           <div>
             <dt>库存数量</dt>
-            <dd>优先读取器件参数「现存数量」；未配置时使用 Part-DB 原生库存或库位合计。</dd>
+            <dd>读取 Part-DB 真实库存记录；数量未知时显示免计数取用，实物以现场为准。</dd>
           </div>
           <div>
             <dt>存储位置</dt>

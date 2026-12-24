@@ -16,23 +16,19 @@ const error = ref('');
 const inCompare = computed(() => !!detail.value && compare.has(detail.value.id));
 const stockText = computed(() => {
   if (!detail.value) return '—';
-  if (detail.value.stock_source === 'unknown') return '—';
+  const state = detail.value.stock_state;
+  if (state === 'unknown') return '免计数取用';
+  if (state === 'unavailable') return '库存不可确认';
   const value = Number(detail.value.stock);
-  if (!Number.isFinite(value)) return '—';
-  return Number.isInteger(value) ? String(value) : value.toFixed(2);
+  const amount = Number.isFinite(value) ? (Number.isInteger(value) ? String(value) : value.toFixed(2)) : '—';
+  return state === 'mixed' ? `已计数 ${amount} 个，另有免计数库存` : amount;
 });
 const stockSourceText = computed(() => {
-  switch (detail.value?.stock_source) {
-    case 'parameter':
-      return '来自器件参数「现存数量」';
-    case 'lots':
-      return '来自 Part-DB 各库位合计';
-    case 'partdb_total':
-      return '来自 Part-DB 库存数量';
-    default:
-      return '库存信息未录入';
-  }
+  if (detail.value?.has_unknown_stock) return '免计数库存实物以现场为准；无需登记数量';
+  if (detail.value?.stock_state === 'unavailable') return '库存字段缺失或解析失败，未按 0 处理';
+  return detail.value?.stock_source === 'lots' ? '来自 Part-DB 库存记录' : '来自 Part-DB 总库存';
 });
+
 const extraLocationNotes = computed(() => {
   if (!detail.value) return [] as string[];
   const lotLocations = new Set(detail.value.stock_by_location.map((item) => item.location));
@@ -120,7 +116,7 @@ watch(() => props.id, load, { immediate: true });
       </div>
       <div class="detail-stock-card">
         <span class="stock-card__label">库存数量</span>
-        <strong class="stock-card__number" :class="{ 'stock-card__number--zero': detail.stock <= 0 }">{{ stockText }}</strong>
+        <strong class="stock-card__number" :class="{ 'stock-card__number--zero': detail.stock_state === 'known' && detail.stock === 0 }">{{ stockText }}</strong>
         <span class="stock-card__hint">{{ stockSourceText }}</span>
       </div>
     </header>
@@ -168,15 +164,17 @@ watch(() => props.id, load, { immediate: true });
             <el-icon class="detail-card__icon"><Location /></el-icon>
           </div>
           <ul v-if="detail.stock_by_location.length" class="stock-location-list">
-            <li v-for="(location, index) in detail.stock_by_location" :key="index">
+            <li v-for="(location, index) in detail.stock_by_location" :key="location.record_id ?? `unidentified-${index}`">
               <span class="stock-location-name">{{ location.location }}</span>
               <span class="stock-location-amount">
-                {{ location.instock_unknown ? '数量未知' : (location.amount === null ? '—' : location.amount) }}
-                <small v-if="location.origin === 'note'">（备注）</small>
+                {{ location.stock_state === 'unknown' ? '免计数取用' : location.stock_state === 'missing' ? '数量缺失' : location.stock_state === 'invalid' ? '数量解析失败' : location.amount }}
+                <small v-if="location.origin === 'note'">（备注位置，非库存记录）</small>
+                <small v-else-if="location.record_id !== null">（记录 #{{ location.record_id }}）</small>
+                <small v-else>（记录 ID 不可用）</small>
               </span>
             </li>
           </ul>
-          <p v-else class="muted">位置信息未录入。</p>
+          <p v-else class="muted">未获取到库存记录。</p>
           <div v-if="extraLocationNotes.length" class="location-note">
             <span class="muted small">备注位置</span>
             <p v-for="note in extraLocationNotes" :key="note">{{ note }}</p>

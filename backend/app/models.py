@@ -49,9 +49,13 @@ class DatasheetLink(BaseModel):
 
 
 class LocationStock(BaseModel):
+    record_id: int | None = None
+    part_id: int
+    location_id: int | None = None
     location: str
     amount: float | None = None
     origin: Literal["lots", "note"] = "note"
+    stock_state: Literal["known", "unknown", "missing", "invalid"] = "unknown"
     instock_unknown: bool = False
 
 
@@ -63,8 +67,10 @@ class PartSummary(BaseModel):
     manufacturer: str | None = None
     category: CategoryRef | None = None
     footprint: FootprintRef | None = None
-    stock: float = 0
-    stock_source: Literal["parameter", "lots", "partdb_total", "unknown"] = "unknown"
+    stock: float | None = None
+    stock_source: Literal["lots", "partdb_total", "unknown"] = "unknown"
+    stock_state: Literal["known", "unknown", "mixed", "unavailable"] = "unavailable"
+    has_unknown_stock: bool = False
     locations: list[LocationStock] = Field(default_factory=list)
     core_parameters: list[ParameterView] = Field(default_factory=list)
     datasheet_links: list[DatasheetLink] = Field(default_factory=list)

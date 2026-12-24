@@ -6,7 +6,8 @@
   "scripts": {
     "dev": "vite --host 0.0.0.0",
     "build": "vue-tsc --noEmit -p tsconfig.json && vite build",
-    "preview": "vite preview --host 0.0.0.0"
+    "preview": "vite preview --host 0.0.0.0",
+    "test:pages": "node --test tests/stock-pages.cjs"
   },
   "dependencies": {
     "@element-plus/icons-vue": "^2.3.1",

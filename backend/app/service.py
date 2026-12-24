@@ -213,11 +213,17 @@ class CatalogService:
             "footprint": footprint,
             "stock": record.stock,
             "stock_source": record.stock_source,
+            "stock_state": record.stock_state,
+            "has_unknown_stock": record.has_unknown_stock,
             "locations": [
                 LocationStock(
+                    record_id=item.record_id,
+                    part_id=item.part_id,
+                    location_id=item.location_id,
                     location=item.location,
                     amount=item.amount,
                     origin=item.origin,  # type: ignore[arg-type]
+                    stock_state=item.stock_state,  # type: ignore[arg-type]
                     instock_unknown=item.instock_unknown,
                 )
                 for item in record.locations
@@ -353,7 +359,7 @@ class CatalogService:
                 continue
             if request.footprint_id is not None and part.footprint_id != request.footprint_id:
                 continue
-            if request.in_stock_only and part.stock <= 0:
+            if request.in_stock_only and (part.stock is None or part.stock <= 0):
                 continue
             if tokens:
                 haystack = self._haystack(part)
@@ -369,9 +375,9 @@ class CatalogService:
             results.append(part)
 
         if request.sort == "stock_desc":
-            results.sort(key=lambda part: (-part.stock, part.name.casefold(), part.id))
+            results.sort(key=lambda part: (-part.stock if part.stock is not None else float("inf"), part.name.casefold(), part.id))
         elif request.sort == "stock_asc":
-            results.sort(key=lambda part: (part.stock, part.name.casefold(), part.id))
+            results.sort(key=lambda part: (part.stock if part.stock is not None else float("inf"), part.name.casefold(), part.id))
         elif request.sort == "updated_desc":
             results.sort(key=lambda part: (part.updated_at or "", part.name.casefold(), part.id), reverse=True)
         else:
@@ -405,13 +411,8 @@ class CatalogService:
             {
                 "parameters": [self._parameter_view(param) for param in record.parameters],
                 "stock_by_location": [
-                    LocationStock(
-                        location=item.location,
-                        amount=item.amount,
-                        origin=item.origin,  # type: ignore[arg-type]
-                        instock_unknown=item.instock_unknown,
-                    )
-                    for item in (record.stock_by_location or record.locations)
+                    LocationStock(**vars(item))
+                    for item in record.stock_by_location
                 ],
                 "location_notes": record.location_notes,
                 "manufacturer_url": record.manufacturer_url,

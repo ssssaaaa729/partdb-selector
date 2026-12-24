@@ -30,9 +30,13 @@ export interface DatasheetLink {
 }
 
 export interface LocationStock {
+  record_id: number | null;
+  part_id: number;
+  location_id: number | null;
   location: string;
   amount: number | null;
   origin: 'lots' | 'note';
+  stock_state: 'known' | 'unknown' | 'missing' | 'invalid';
   instock_unknown: boolean;
 }
 
@@ -44,8 +48,10 @@ export interface PartSummary {
   manufacturer: string | null;
   category: CategoryRef | null;
   footprint: FootprintRef | null;
-  stock: number;
-  stock_source: 'parameter' | 'lots' | 'partdb_total' | 'unknown';
+  stock: number | null;
+  stock_source: 'lots' | 'partdb_total' | 'unknown';
+  stock_state: 'known' | 'unknown' | 'mixed' | 'unavailable';
+  has_unknown_stock: boolean;
   locations: LocationStock[];
   core_parameters: ParameterView[];
   datasheet_links: DatasheetLink[];
