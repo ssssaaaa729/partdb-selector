@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from .adapter import (
+    LocationValue,
     PartRecord,
     ParameterValue,
     Snapshot,
@@ -62,6 +63,7 @@ class CatalogService:
         self._stock_observations: dict[int, PartStock] = {}
         self._stock_locks: dict[int, asyncio.Lock] = {}
         self._stock_revision = 0
+        self._stock_failures: set[int] = set()
 
     async def aclose(self) -> None:
         if self._refresh_task is not None and not self._refresh_task.done():
@@ -340,8 +342,41 @@ class CatalogService:
             ]
         ).casefold()
 
+    def _search_snapshot(self, snapshot: Snapshot) -> Snapshot:
+        """Overlay serialized detail observations BEFORE filtering/pagination.
+
+        A collection response has no per-part upstream revision. Even a later
+        directory load cannot prove that it supersedes a confirmed detail read.
+        Only another serialized part_stock read can replace that observation;
+        stock may legitimately increase, decrease or change counting mode.
+        Never mutate the shared directory (an in-flight refresh can replace it).
+        """
+        def locations(values: list[LocationStock]) -> list[LocationValue]:
+            return [LocationValue(**{
+                key: getattr(value, key) for key in LocationValue.__dataclass_fields__
+            }) for value in values]
+
+        parts: list[PartRecord] = []
+        stale = snapshot.stale
+        for part in snapshot.parts:
+            observed = self._stock_observations.get(part.id)
+            stale = stale or part.id in self._stock_failures
+            if observed is None:
+                parts.append(part)
+                continue
+            parts.append(replace(
+                part, stock=observed.stock, stock_source=observed.stock_source,
+                stock_state=observed.stock_state,
+                has_unknown_stock=observed.has_unknown_stock,
+                locations=locations(observed.locations),
+                stock_by_location=locations(observed.stock_by_location),
+                location_notes=list(observed.location_notes),
+            ))
+            stale = stale or observed.stock_stale
+        return replace(snapshot, parts=parts, stale=stale)
+
     async def search(self, request: SearchRequest) -> SearchResponse:
-        snapshot = await self.get_snapshot()
+        snapshot = self._search_snapshot(await self.get_snapshot())
         if request.category_id is not None and request.category_id not in snapshot.category_subtree:
             raise ResourceNotFound("分类不存在")
         category_ids = set(snapshot.category_subtree[request.category_id]) if request.category_id is not None else None
@@ -405,7 +440,7 @@ class CatalogService:
 
         total = len(results)
         page_size = min(max(request.page_size, 1), self.settings.page_size_max)
-        page = max(request.page, 1)
+        page = min(max(request.page, 1), max(1, (total + page_size - 1) // page_size))
         start = (page - 1) * page_size
         page_parts = results[start : start + page_size]
         return SearchResponse(
@@ -434,6 +469,9 @@ class CatalogService:
                     return record.model_copy(update={"amount": None, "stock_state": "invalid"})
                 self._stock_observations[part_id] = PartStock(
                     id=part_id, stock_revision=str(self._stock_revision),
+                    stock_source=previous.stock_source if previous else "unknown",
+                    has_unknown_stock=previous.has_unknown_stock if previous else False,
+                    location_notes=previous.location_notes if previous else [],
                     stock_source_loaded_at=previous.stock_source_loaded_at if previous else None,
                     locations=[mask(item) for item in previous.locations] if previous else [],
                     stock_by_location=[mask(item) for item in previous.stock_by_location] if previous else [],
@@ -447,10 +485,14 @@ class CatalogService:
             try:
                 observation = await self._read_part_stock(part_id)
             except UpstreamError as exc:
+                self._stock_failures.add(part_id)
                 previous = self._stock_observations.get(part_id)
                 if previous is None:
                     raise
-                return previous.model_copy(update={"stock_stale": True, "stock_error": exc.message})
+                retained = previous.model_copy(update={"stock_stale": True, "stock_error": exc.message})
+                self._stock_observations[part_id] = retained
+                return retained
+            self._stock_failures.discard(part_id)
             self._stock_observations[part_id] = observation
             return observation
 

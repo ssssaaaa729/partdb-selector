@@ -7,6 +7,7 @@ import StockRecordActions from '../components/StockRecordActions.vue';
 import { api } from '../api';
 import type { PartDetail, PartStock } from '../types';
 import { useCompare } from '../stores/compare';
+import { rememberStock } from '../stores/stockSync';
 
 const props = defineProps<{ id: string }>();
 const compare = useCompare();
@@ -25,6 +26,7 @@ function unconfirmedBalance(recordId: number): void {
   detail.value = { ...detail.value, stock: null, stock_state: 'unavailable', stock_stale: true,
     stock_error: '操作已确认成功，库存余额尚未核实，请勿重复提交',
     locations: detail.value.locations.map(mask), stock_by_location: detail.value.stock_by_location.map(mask) };
+  rememberStock(detail.value);
 }
 let retryCurrentStock = () => {};
 const stockRequestError = ref('');
@@ -38,6 +40,7 @@ function applyStock(stock: PartStock): void {
   const next = { ...detail.value };
   for (const field of stockFields) (next as Record<string, unknown>)[field] = stock[field];
   detail.value = next;
+  rememberStock(stock);
   stockRequestError.value = '';
 }
 
@@ -116,6 +119,7 @@ watch(() => props.id, (id, _previous, onCleanup) => {
       const part = await api.getPart(numericId);
       if (!active) return;
       detail.value = part;
+      rememberStock(part);
       document.addEventListener('visibilitychange', visible);
       if (!document.hidden) {
         void refreshStock();

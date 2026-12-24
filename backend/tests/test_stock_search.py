@@ -38,7 +38,7 @@ def test_stock_sort_groups_exact_partial_unknown_and_unavailable_before_paginati
         excluded = {101, 108, 109, 110, 115, 116}
         expected = [pid for pid in expected if pid not in excluded]
     actual = []
-    for page in range(1, (len(expected) + 3) // 4 + 2):
+    for page in range(1, (len(expected) + 3) // 4 + 1):
         response = stock_client.post("/api/parts/search", json={
             "sort": sort, "in_stock_only": in_stock_only, "page_size": 4, "page": page,
         })
@@ -62,3 +62,12 @@ def test_stock_filter_composes_with_keyword_category_subtree_footprint_and_param
     payload = response.json()
     assert payload["total"] == 11
     assert [item["id"] for item in payload["items"]] == [102, 117, 106, 113, 104, 114, 105, 107, 103, 111, 112]
+
+
+def test_invalid_page_is_clamped_on_server_after_stock_filter(stock_client):
+    payload = stock_client.post("/api/parts/search", json={
+        "in_stock_only": True, "page_size": 4, "page": 999,
+    }).json()
+    assert (payload["total"], payload["page"], len(payload["items"])) == (15, 4, 3)
+    empty = stock_client.post("/api/parts/search", json={"q": "no-such-part", "page": 999}).json()
+    assert (empty["total"], empty["page"], empty["items"]) == (0, 1, [])
