@@ -1,28 +1,32 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref } from 'vue';
+import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import { ElMessage } from 'element-plus';
 import { api, ApiError } from '../api';
-import type { LocationStock, PartDetail, PartStock, StockMovementCommand, StockMovementResult } from '../types';
+import type { RecoveryEntry } from '../composables/useStockOperationRecovery';
+import { rememberOperation, type SavedStockOperation } from '../composables/stockOperationStorage';
+import type { LocationStock, PartDetail, StockMovementCommand, StockMovementResult } from '../types';
 
-const props = defineProps<{ part: PartDetail; recordId: number }>();
+const props = defineProps<{ part: PartDetail; recordId: number; recovering?: boolean; recoveryEntry?: RecoveryEntry }>();
 const emit = defineEmits<{
+  registered: [command: SavedStockOperation];
+  result: [result: StockMovementResult];
+  abandoned: [operationId: string];
   started: [];
   settled: [];
-  stock: [stock: PartStock];
-  unconfirmedBalance: [recordId: number];
+  discover: [recordId: number];
 }>();
 const visible = ref(false);
 const direction = ref<'take' | 'return'>('take');
 const input = ref('');
 const sending = ref(false);
-const pending = ref(false);
 const message = ref('');
 const operationId = ref('');
 let active = true;
-onBeforeUnmount(() => { active = false; });
+let settleInFlight: (() => void) | undefined;
+onBeforeUnmount(() => { settleInFlight?.(); active = false; });
 const record = computed(() => props.part.stock_by_location.find(item => item.record_id === props.recordId));
 const directionText = computed(() => direction.value === 'take' ? '领用' : '归还');
-const blocked = computed(() => pending.value || (props.part.pending_record_ids || []).includes(props.recordId));
+const blocked = computed(() => props.recovering || (props.part.pending_record_ids || []).includes(props.recordId));
 function counted(item: LocationStock | undefined): boolean {
   return !!item && item.origin === 'lots' && item.part_id === props.part.id
     && item.stock_state === 'known' && !item.instock_unknown
@@ -47,6 +51,13 @@ const validation = computed(() => {
   return '';
 });
 
+watch(() => [props.recoveryEntry?.command.operation_id, props.recoveryEntry?.status], () => {
+  const entry = props.recoveryEntry;
+  if (entry?.command.operation_id !== operationId.value || entry.status === 'pending') return;
+  message.value = entry.message;
+  if (entry.status === 'succeeded') visible.value = false;
+});
+
 function open(next: 'take' | 'return'): void {
   direction.value = next;
   input.value = '';
@@ -63,14 +74,20 @@ async function submit(): Promise<void> {
   const command: StockMovementCommand = { operation_id: id, record_id: props.recordId,
     direction: direction.value, quantity: quantity.value };
   const partId = props.part.id;
+  if (!rememberOperation({ ...command, part_id: partId })) {
+    message.value = '无法保存操作恢复标识，本次未发送。请允许本站本地储存后重新确认';
+    return;
+  }
+  emit('registered', { ...command, part_id: partId });
   operationId.value = id;
   sending.value = true;
   message.value = '正在提交，请勿重复点击';
   emit('started');
   let settled = false;
   function settle(): void {
-    if (active && !settled) { settled = true; emit('settled'); }
+    if (active && !settled) { settled = true; emit('settled'); settleInFlight = undefined; }
   }
+  settleInFlight = settle;
   try {
     const result: StockMovementResult = await api.submitStockMovement(partId, command);
     if (!active) return;
@@ -81,15 +98,19 @@ async function submit(): Promise<void> {
       throw new Error('操作结果无法对应本次命令');
     }
     settle();
-    if (result.stock) emit('stock', result.stock);
+    const known = props.recoveryEntry;
+    if (known?.command.operation_id === id && known.status !== 'pending') {
+      message.value = known.message;
+      if (known.status === 'succeeded') visible.value = false;
+      return;
+    }
+    emit('result', result);
     if (result.status === 'succeeded') {
-      if (!result.stock || result.stock.stock_stale) emit('unconfirmedBalance', props.recordId);
       visible.value = false;
       message.value = result.stock && !result.stock.stock_stale
         ? `${directionText.value}成功` : `${directionText.value}已确认成功，库存余额尚未核实，请勿重复提交`;
       ElMessage.success(message.value);
     } else if (result.status === 'pending') {
-      pending.value = true;
       message.value = '正在核实本次操作结果，请勿重复提交；当前未自动重发';
     } else {
       message.value = result.message;
@@ -98,19 +119,28 @@ async function submit(): Promise<void> {
     }
   } catch (error) {
     if (!active) return;
+    const known = props.recoveryEntry;
+    if (known?.command.operation_id === id && known.status !== 'pending') {
+      message.value = known.message;
+      if (known.status === 'succeeded') visible.value = false;
+      return;
+    }
     const code = error instanceof ApiError ? error.code : undefined;
     const definitelyRejected = ['stock_write_disabled', 'stock_origin_denied', 'unauthorized',
       'invalid_part_id', 'operation_conflict'].includes(code || '')
       || (error instanceof ApiError && [401, 403, 422].includes(error.status));
     if (definitelyRejected) {
       message.value = error instanceof Error ? error.message : '本次请求被拒绝';
+      emit('abandoned', command.operation_id);
       operationId.value = '';
     } else {
       // Disconnects, timeouts, 5xx and record_pending are not proof of non-execution.
-      pending.value = true;
-      // record_pending refers to a DIFFERENT existing operation; this newly
-      // generated ID was never claimed. Recovery/discovery belongs to ticket 06.
-      if (code === 'record_pending') operationId.value = '';
+      // This ID was not claimed; discovery recovers the other persisted command.
+      if (code === 'record_pending') {
+        emit('abandoned', command.operation_id);
+        operationId.value = '';
+        emit('discover', props.recordId);
+      }
       message.value = '正在核实本次操作结果，请勿重复提交；当前未自动重发';
     }
   } finally {

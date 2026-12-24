@@ -5,7 +5,8 @@ import { ArrowLeft, Check, Document, Location, Plus } from '@element-plus/icons-
 import AppLoading from '../components/AppLoading.vue';
 import StockRecordActions from '../components/StockRecordActions.vue';
 import { api } from '../api';
-import type { PartDetail, PartStock } from '../types';
+import type { PartDetail, PartStock, StockMovementResult } from '../types';
+import { useStockOperationRecovery } from '../composables/useStockOperationRecovery';
 import { useCompare } from '../stores/compare';
 
 const props = defineProps<{ id: string }>();
@@ -16,6 +17,7 @@ const error = ref('');
 const stockRefreshing = ref(false);
 let stockGeneration = 0;
 let stockCommandsInFlight = 0;
+let deferredRecoveryResults: StockMovementResult[] = [];
 function commandStarted(): void { stockGeneration++; stockCommandsInFlight++; stockRefreshing.value = false; }
 function commandSettled(): void { stockGeneration++; stockCommandsInFlight = Math.max(0, stockCommandsInFlight - 1); }
 function unconfirmedBalance(recordId: number): void {
@@ -40,6 +42,30 @@ function applyStock(stock: PartStock): void {
   detail.value = next;
   stockRequestError.value = '';
 }
+
+function recoveredResult(result: StockMovementResult): void {
+  if (!detail.value) { deferredRecoveryResults.push(result); return; }
+  stockGeneration++; // Discard reads issued before this result was established.
+  stockRefreshing.value = false;
+  if (result.stock) applyStock(result.stock);
+  else if (detail.value && result.status !== 'pending') {
+    detail.value = { ...detail.value,
+      pending_record_ids: detail.value.pending_record_ids.filter(id => id !== result.record_id) };
+  }
+  if (result.status === 'succeeded' && (!result.stock || result.stock.stock_stale)) {
+    unconfirmedBalance(result.record_id);
+  }
+}
+const recovery = useStockOperationRecovery(() => Number(props.id), recoveredResult,
+  () => { stockGeneration++; }, () => { stockGeneration++; stockRefreshing.value = false; });
+function discoverPending(recordId: number): void {
+  if (detail.value && !detail.value.pending_record_ids.includes(recordId)) {
+    detail.value = { ...detail.value, pending_record_ids: [...detail.value.pending_record_ids, recordId] };
+  }
+  recovery.retry();
+}
+const { entries: recoveryEntries, checking: recoveryChecking, notice: recoveryNotice,
+  paused: recoveryPaused, pendingRecordIds: recoveryPendingRecords } = recovery;
 
 const inCompare = computed(() => !!detail.value && compare.has(detail.value.id));
 const stockText = computed(() => {
@@ -66,6 +92,7 @@ const extraLocationNotes = computed(() => {
 watch(() => props.id, (id, _previous, onCleanup) => {
   stockGeneration++;
   stockCommandsInFlight = 0;
+  deferredRecoveryResults = [];
   let active = true;
   let sequence = 0;
   let timer: ReturnType<typeof setInterval> | undefined;
@@ -116,6 +143,9 @@ watch(() => props.id, (id, _previous, onCleanup) => {
       const part = await api.getPart(numericId);
       if (!active) return;
       detail.value = part;
+      const recovered = deferredRecoveryResults;
+      deferredRecoveryResults = [];
+      for (const result of recovered) recoveredResult(result);
       document.addEventListener('visibilitychange', visible);
       if (!document.hidden) {
         void refreshStock();
@@ -148,6 +178,18 @@ function toggleCompare(): void {
 </script>
 
 <template>
+  <section v-if="recoveryEntries.length || recoveryNotice" class="container stock-operation-recovery" aria-label="本次库存操作结果">
+    <h2>库存操作核实</h2>
+    <p role="status">{{ recoveryPaused || (recoveryChecking ? '正在查询可信操作结果…' : '页面可见且联网时每 10 秒核实；不会重新发送数量变更') }}</p>
+    <p v-if="recoveryNotice" role="status">{{ recoveryNotice }}</p>
+    <article v-for="entry in recoveryEntries" :key="entry.command.operation_id" :data-operation-status="entry.status">
+      <p><strong>记录 #{{ entry.command.record_id }} · {{ entry.command.direction === 'take' ? '领用' : '归还' }} {{ entry.command.quantity }} 个</strong></p>
+      <p role="status">{{ entry.message }}</p>
+      <p class="muted small">操作标识：<code>{{ entry.command.operation_id }}</code><span v-if="entry.checkedAt">；最近核实：{{ entry.checkedAt }}</span></p>
+    </article>
+    <el-button size="small" :disabled="recoveryChecking || !!recoveryPaused" @click="recovery.retry">继续核实操作结果（不重新提交）</el-button>
+    <p class="muted small">持续待确认时请保留操作标识联系维护者；不保证自动恢复，不要清除保护或再次加减试探。该保护不锁住 Part-DB 管理端。</p>
+  </section>
   <div v-if="loading" class="page-state">
     <AppLoading label="正在读取器件详情…" />
   </div>
@@ -265,8 +307,11 @@ function toggleCompare(): void {
               </span>
               <StockRecordActions v-if="location.record_id !== null && location.origin === 'lots'"
                 :part="detail" :record-id="location.record_id"
-                @started="commandStarted" @settled="commandSettled" @stock="applyStock"
-                @unconfirmed-balance="unconfirmedBalance" />
+                :recovering="recoveryPendingRecords.includes(location.record_id)"
+                :recovery-entry="recoveryEntries.slice().reverse().find(entry => entry.command.record_id === location.record_id)"
+                @started="commandStarted" @settled="commandSettled"
+                @registered="recovery.register" @result="recovery.accept"
+                @abandoned="recovery.abandon" @discover="discoverPending" />
             </li>
           </ul>
           <p v-else class="muted">未获取到库存记录。</p>
@@ -311,3 +356,9 @@ function toggleCompare(): void {
     </div>
   </div>
 </template>
+
+<style scoped>
+.stock-operation-recovery { margin: 1rem auto; padding: 1rem; border: 1px solid #bd8e37; border-radius: .75rem; background: #fffbef; overflow-wrap: anywhere; }
+.stock-operation-recovery h2 { font-size: 1.1rem; }
+.stock-operation-recovery article { border-top: 1px solid #e9d9b7; padding: .5rem 0; }
+</style>
