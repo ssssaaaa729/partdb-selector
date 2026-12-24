@@ -6,7 +6,7 @@ import logging
 import secrets
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI, Query, Request
+from fastapi import FastAPI, Path as ApiPath, Query, Request
 from fastapi.responses import JSONResponse
 
 from .config import Settings
@@ -171,6 +171,23 @@ def create_app(settings: Settings | None = None, *, stock_writer: SafeStockWrite
     async def get_part(request: Request, part_id: int) -> PartDetail:
         detail = await request.app.state.service.part_detail(part_id)
         return await request.app.state.stock_movements.decorate(detail)
+
+    @app.get("/api/parts/{part_id}/stock-operations", response_model=list[StockMovementResult])
+    async def pending_stock_operations(
+        request: Request, part_id: int = ApiPath(ge=1, le=9_007_199_254_740_991),
+    ):
+        # Discovery is site-scoped (no personal accounts), never a write or lookup.
+        results = request.app.state.stock_movements.pending_operations(part_id)
+        return JSONResponse(content=[item.model_dump(mode="json") for item in results],
+                            headers={"Cache-Control": "no-store"})
+
+    @app.get("/api/stock-operations/{operation_id}", response_model=StockMovementResult)
+    async def get_stock_operation(
+        request: Request, operation_id: str = ApiPath(pattern=r"^[A-Za-z0-9_-]{16,80}$"),
+    ):
+        result = await request.app.state.stock_movements.reconcile(operation_id)
+        return JSONResponse(content=result.model_dump(mode="json"),
+                            headers={"Cache-Control": "no-store"})
 
     @app.post("/api/parts/{part_id}/stock-movements", response_model=StockMovementResult)
     async def submit_stock_movement(request: Request, part_id: int, payload: StockMovementCommand):

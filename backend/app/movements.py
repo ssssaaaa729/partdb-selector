@@ -1,4 +1,4 @@
-"""Controlled stock commands. No HTTP write implementation is supplied by ticket 05.
+"""Controlled stock commands and recovery. No production HTTP writer is supplied.
 
 A verified adapter must atomically revalidate the whole target (owner, piece unit,
 counting mode, version/location and balance) and apply a single delta. A process
@@ -75,7 +75,7 @@ class SafeStockWriter(Protocol):
     It must NOT retry ambiguous writes. A timeout/exception is ambiguous; definitive
     non-execution must be returned as a rejected receipt. Credentials stay inside
     the adapter. lookup must prove this exact operation, not compare balances.
-    Ticket 06 may use lookup; ticket 05 never automatically replays execute.
+    Recovery uses lookup only; execute is never automatically replayed.
     """
     capabilities: VerifiedStockCapabilities
 
@@ -107,6 +107,39 @@ def canonical_command(part_id: int, command: StockMovementCommand) -> str:
     return json.dumps({"part_id": part_id, **command.model_dump()}, sort_keys=True, separators=(",", ":"))
 
 
+def operation_identity(result: StockMovementResult | StockWriteReceipt) -> tuple:
+    return (result.operation_id, result.part_id, result.record_id, result.direction, result.quantity)
+
+
+def apply_receipt(result: StockMovementResult, receipt: StockWriteReceipt) -> StockMovementResult:
+    # Revalidate even injected model instances (model_copy can bypass validation).
+    receipt = StockWriteReceipt.model_validate(receipt.model_dump())
+    if operation_identity(receipt) != operation_identity(result):
+        raise ValueError("unbound receipt")
+    if receipt.status == "pending":
+        if receipt.code != "pending":
+            raise ValueError("inconsistent pending receipt")
+        return result
+    if not receipt.evidence_reference or not receipt.evidence_reference.strip():
+        raise ValueError("unproven result")
+    if receipt.status == "succeeded":
+        if receipt.code != "ok" or not receipt.location or not receipt.location.strip():
+            raise ValueError("incomplete receipt")
+        if receipt.before_amount is not None and receipt.after_amount is not None:
+            delta = -result.quantity if result.direction == "take" else result.quantity
+            if receipt.after_amount != receipt.before_amount + delta:
+                raise ValueError("inconsistent receipt")
+    elif (receipt.code in {"ok", "pending"}
+          or (receipt.before_amount is not None and receipt.after_amount is not None
+              and receipt.before_amount != receipt.after_amount)):
+        raise ValueError("inconsistent rejection")
+    return result.model_copy(update={
+        "status": receipt.status, "code": receipt.code, "message": MESSAGES[receipt.code],
+        "updated_at": now(), "location": receipt.location,
+        "before_amount": receipt.before_amount, "after_amount": receipt.after_amount,
+    })
+
+
 class StockJournal:
     """Durable dedupe and pending-record protection, not an inventory balance ledger.
 
@@ -133,9 +166,19 @@ class StockJournal:
                     sequence INTEGER PRIMARY KEY AUTOINCREMENT,
                     operation_id TEXT NOT NULL,
                     recorded_at TEXT NOT NULL,
-                    result TEXT NOT NULL
+                    result TEXT NOT NULL,
+                    evidence_reference TEXT
                 );
             """)
+            # Serialize the additive migration across restarting Selector processes.
+            db.execute("BEGIN IMMEDIATE")
+            try:
+                if "evidence_reference" not in {row[1] for row in db.execute("PRAGMA table_info(stock_events)")}:
+                    db.execute("ALTER TABLE stock_events ADD COLUMN evidence_reference TEXT")
+                db.commit()
+            except BaseException:
+                db.rollback()
+                raise
 
     @contextmanager
     def connect(self):
@@ -158,6 +201,12 @@ class StockJournal:
         with self.connect() as db:
             return [row[0] for row in db.execute(
                 "SELECT record_id FROM stock_operations WHERE part_id=? AND status='pending'", (part_id,))]
+
+    def pending_operations(self, part_id: int) -> list[StockMovementResult]:
+        with self.connect() as db:
+            return [StockMovementResult.model_validate_json(row[0]) for row in db.execute(
+                "SELECT result FROM stock_operations WHERE part_id=? AND status='pending' ORDER BY operation_id",
+                (part_id,))]
 
     def claim(self, part_id: int, command: StockMovementCommand) -> tuple[StockMovementResult, bool]:
         body = canonical_command(part_id, command)
@@ -190,17 +239,25 @@ class StockJournal:
                 db.rollback()
                 raise
 
-    def save(self, result: StockMovementResult) -> None:
+    def save(self, result: StockMovementResult, evidence_reference: str | None = None) -> StockMovementResult:
         with self.connect() as db:
             db.execute("BEGIN IMMEDIATE")
             try:
+                original = db.execute("SELECT result FROM stock_operations WHERE operation_id=?",
+                                      (result.operation_id,)).fetchone()
+                if original is None:
+                    raise ResourceNotFound("未找到该操作记录")
+                saved = StockMovementResult.model_validate_json(original[0])
+                if operation_identity(saved) != operation_identity(result):
+                    raise ValueError("unbound journal result")
                 # Terminal results can never be overwritten by a duplicate request.
                 changed = db.execute("UPDATE stock_operations SET status=?,result=? WHERE operation_id=? AND status='pending'",
                                      (result.status, result.model_dump_json(), result.operation_id)).rowcount
                 if changed:
-                    db.execute("INSERT INTO stock_events(operation_id,recorded_at,result) VALUES (?,?,?)",
-                               (result.operation_id, result.updated_at, result.model_dump_json()))
+                    db.execute("INSERT INTO stock_events(operation_id,recorded_at,result,evidence_reference) VALUES (?,?,?,?)",
+                               (result.operation_id, result.updated_at, result.model_dump_json(), evidence_reference))
                 db.commit()
+                return result if changed else saved
             except BaseException:
                 db.rollback()
                 raise
@@ -212,18 +269,23 @@ class StockMovementService:
         self.journal: StockJournal | None = None
         self.enabled = False
         self.reason = "安全写入能力尚未验证，暂不开放数量提交"
+        # Recovery must survive disabling new writes. Only reopen an explicitly
+        # configured existing journal; default-off startup creates no journal.
+        path = settings.stock_journal_path
+        valid_path = bool(path and path != ":memory:" and Path(path).is_absolute())
+        if valid_path and Path(path).is_file():
+            self.journal = StockJournal(path)
         # No actual writer ships in this repo. A boolean cannot manufacture evidence.
         if not settings.stock_write_enabled or writer is None:
             return
         if not isinstance(getattr(writer, "capabilities", None), VerifiedStockCapabilities):
             return
-        path = settings.stock_journal_path
-        origin = settings.stock_public_origin
-        if not path or path == ":memory:" or not Path(path).is_absolute():
+        if not valid_path:
             raise RuntimeError("安全写入需要持久化流水绝对路径")
+        origin = settings.stock_public_origin
         if not origin or origin.rstrip("/") != normalized_origin(origin):
             raise RuntimeError("安全写入需要明确的公开站点 Origin")
-        self.journal = StockJournal(path)
+        self.journal = self.journal or StockJournal(path)
         self.enabled, self.reason = True, ""
 
     async def decorate(self, stock: PartStock) -> PartStock:
@@ -253,6 +315,30 @@ class StockMovementService:
         if self.journal is None:
             raise UpstreamError("stock_write_disabled", self.reason, 503)
         return self.journal.get(operation_id)
+
+    def pending_operations(self, part_id: int) -> list[StockMovementResult]:
+        return self.journal.pending_operations(part_id) if self.journal else []
+
+    async def reconcile(self, operation_id: str) -> StockMovementResult:
+        result = self.get(operation_id)
+        if (result.status == "pending" and self.writer is not None
+                and isinstance(getattr(self.writer, "capabilities", None), VerifiedStockCapabilities)):
+            try:
+                receipt = await asyncio.wait_for(self.writer.lookup(operation_id),
+                                                self.settings.request_timeout_seconds)
+                verified = apply_receipt(result, receipt)
+                if verified.status != "pending":
+                    # Orders subsequent inventory observations; never executes a write.
+                    async with self.catalog.stock_mutation(result.part_id, result.record_id):
+                        self.journal.save(verified, receipt.evidence_reference)
+            except Exception:
+                # A missing lookup result is NOT proof that execute never happened.
+                # No exception text, credentials or evidence are returned to clients.
+                pass
+            result = self.get(operation_id)  # Read the winner of concurrent reconciliation.
+        if result.status == "pending":
+            return result
+        return await self.with_current_stock(result)
 
     async def submit(self, part_id: int, command: StockMovementCommand) -> StockMovementResult:
         if not self.enabled or self.writer is None or self.journal is None:
@@ -290,44 +376,24 @@ class StockMovementService:
         # The journal claim already protects duplicate submissions across processes.
         # This lock ONLY orders local read responses; the adapter provides atomicity.
         async with self.catalog.stock_mutation(part_id, command.record_id):
+            evidence = None
             try:
                 receipt = await asyncio.wait_for(self.writer.execute(part_id, command, target),
                                                  self.settings.request_timeout_seconds)
-                identity = (receipt.operation_id, receipt.part_id, receipt.record_id, receipt.direction, receipt.quantity)
-                expected = (command.operation_id, part_id, command.record_id, command.direction, command.quantity)
-                if identity != expected:
-                    raise ValueError("unbound receipt")
-                if receipt.status != "pending" and not receipt.evidence_reference:
-                    raise ValueError("unproven result")
-                if receipt.status == "succeeded":
-                    if receipt.code != "ok" or not receipt.location:
-                        raise ValueError("incomplete receipt")
-                    if receipt.before_amount is not None and receipt.after_amount is not None:
-                        delta = -command.quantity if command.direction == "take" else command.quantity
-                        if receipt.after_amount != receipt.before_amount + delta:
-                            raise ValueError("inconsistent receipt")
-                elif receipt.status == "pending" and receipt.code != "pending":
-                    raise ValueError("inconsistent pending receipt")
-                elif receipt.status == "rejected" and receipt.code in {"ok", "pending"}:
-                    raise ValueError("inconsistent rejection")
-                result = result.model_copy(update={
-                    "status": receipt.status, "code": receipt.code,
-                    "message": MESSAGES[receipt.code], "updated_at": now(),
-                    "location": receipt.location, "before_amount": receipt.before_amount,
-                    "after_amount": receipt.after_amount,
-                })
+                result = apply_receipt(result, receipt)
+                evidence = receipt.evidence_reference if result.status != "pending" else None
             except Exception:
                 # Could have committed. Never log raw exception/receipt or retry a write.
                 result = result.model_copy(update={"updated_at": now()})
             # If this durable save fails the PRE-SEND pending row remains protective.
-            self.journal.save(result)
+            result = self.journal.save(result, evidence)
         return await self.with_current_stock(result)
 
     async def with_current_stock(self, result: StockMovementResult) -> StockMovementResult:
         try:
             stock = await self.catalog.part_stock(result.part_id)
             stock = await self.decorate(stock)
-        except (UpstreamError, ResourceNotFound):
+        except Exception:
             # Success remains success. No balance is calculated from stale UI values.
             stock = None
         return result.model_copy(update={"stock": stock})

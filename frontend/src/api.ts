@@ -82,12 +82,23 @@ export const api = {
       body: JSON.stringify(body),
     });
   },
-  submitStockMovement(partId: number, command: StockMovementCommand): Promise<StockMovementResult> {
-    return request(`/parts/${partId}/stock-movements`, {
-      method: 'POST',
-      headers: { 'X-Selector-Stock-Command': '1' },
-      body: JSON.stringify(command),
-    });
+  async submitStockMovement(partId: number, command: StockMovementCommand): Promise<StockMovementResult> {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 15000);
+    try {
+      return await request<StockMovementResult>(`/parts/${partId}/stock-movements`, {
+        method: 'POST',
+        headers: { 'X-Selector-Stock-Command': '1' },
+        signal: controller.signal,
+        body: JSON.stringify(command),
+      });
+    } finally { clearTimeout(timeout); }
+  },
+  getStockOperation(operationId: string, signal?: AbortSignal): Promise<StockMovementResult> {
+    return request(`/stock-operations/${encodeURIComponent(operationId)}`, { cache: 'no-store', signal });
+  },
+  getPendingStockOperations(partId: number, signal?: AbortSignal): Promise<StockMovementResult[]> {
+    return request(`/parts/${partId}/stock-operations`, { cache: 'no-store', signal });
   },
   getPartStock(partId: number): Promise<PartStock> {
     return request(`/parts/${partId}/stock`);
