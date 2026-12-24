@@ -78,7 +78,24 @@ class PartSummary(BaseModel):
     updated_at: str | None = None
 
 
-class PartDetail(PartSummary):
+class PartStock(BaseModel):
+    """One atomic stock observation, independent of the catalog cache."""
+
+    id: int
+    stock: float | None = None
+    stock_source: Literal["lots", "partdb_total", "unknown"] = "unknown"
+    stock_state: Literal["known", "unknown", "mixed", "unavailable"] = "unavailable"
+    has_unknown_stock: bool = False
+    locations: list[LocationStock] = Field(default_factory=list)
+    stock_by_location: list[LocationStock] = Field(default_factory=list)
+    location_notes: list[str] = Field(default_factory=list)
+    stock_source_loaded_at: str | None = None
+    stock_stale: bool = True
+    stock_revision: str = "0"
+    stock_error: str | None = None
+
+
+class PartDetail(PartSummary, PartStock):
     parameters: list[ParameterView] = Field(default_factory=list)
     stock_by_location: list[LocationStock] = Field(default_factory=list)
     location_notes: list[str] = Field(default_factory=list)

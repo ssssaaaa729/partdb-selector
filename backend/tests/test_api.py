@@ -159,6 +159,8 @@ def test_stock_http_boundary_preserves_records_and_rejects_bad_amounts(monkeypat
         path = request.url.path
         if path == "/api/info":
             return httpx.Response(200, json={"version": "2.21.2"})
+        if path == "/api/parts/77":
+            return httpx.Response(200, json=parts[0])
         return httpx.Response(200, json={"hydra:member": parts if path == "/api/parts" else [],
                                          "hydra:totalItems": len(parts) if path == "/api/parts" else 0})
 
