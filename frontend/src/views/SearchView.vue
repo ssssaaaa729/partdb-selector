@@ -330,11 +330,11 @@ onMounted(loadInitial);
         <div class="results-toolbar">
           <span class="muted">共 <strong>{{ total }}</strong> 个结果</span>
           <div class="results-toolbar__right">
-            <span class="muted small">排序</span>
+            <span class="muted small" title="混合库存按已计数部分排序">排序（已计数部分优先）</span>
             <el-select v-model="sort" size="small" class="sort-select" @change="handleSortChange">
               <el-option label="名称" value="name" />
-              <el-option label="库存从高到低" value="stock_desc" />
-              <el-option label="库存从低到高" value="stock_asc" />
+              <el-option label="库存从高到低（免计数靠后）" value="stock_desc" />
+              <el-option label="库存从低到高（免计数靠后）" value="stock_asc" />
               <el-option label="最近更新" value="updated_desc" />
             </el-select>
           </div>

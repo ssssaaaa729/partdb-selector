@@ -9,6 +9,8 @@ test('真实演示 API 的库存通过搜索、详情和对比页面呈现', asy
     const url = process.env.SELECTOR_TEST_URL || 'http://127.0.0.1:5173';
     await page.goto(`${url}/search`);
     await page.waitForSelector('.part-card');
+    assert.equal(await page.getByRole('heading', { name: '只看有数量库存／免计数库存' }).count(), 1);
+    assert.equal(await page.locator('.filter-section').filter({ hasText: '只看有数量库存／免计数库存' }).innerText().then(text => /大于 0 或有免计数记录/.test(text)), true);
     const card = (name) => page.locator('.part-card').filter({
       has: page.getByRole('link', { name, exact: true }),
     });
@@ -17,6 +19,18 @@ test('真实演示 API 的库存通过搜索、详情和对比页面呈现', asy
     assert.equal(await card('OPA333AIDBVR').locator('.stock-number').innerText(), '免计数取用');
     assert.equal(await card('TL072CDR').locator('.stock-number').innerText(), '已计数 2 个，另有免计数库存');
     assert.equal(await card('GRM188R61E106KA73D').locator('.stock-number').innerText(), '120');
+    const stockSwitch = page.locator('.search-sidebar .el-switch__core');
+    await stockSwitch.click();
+    await page.waitForFunction(() => ![...document.querySelectorAll('.part-card a')].some(link => link.textContent?.trim() === 'LM358DR'));
+    assert.equal(await page.locator('.muted').filter({ hasText: /^共 4 个结果$/ }).count(), 1);
+    assert.equal(await card('OPA333AIDBVR').locator('.stock-number').innerText(), '免计数取用');
+    const sort = page.locator('.sort-select');
+    await sort.click();
+    await page.getByRole('option', { name: '库存从高到低（免计数靠后）' }).click();
+    await page.waitForFunction(() => document.querySelector('.part-card a')?.textContent?.trim() === 'CC0603KRX7R9BB104');
+    assert.equal(await page.locator('.muted').filter({ hasText: /^共 4 个结果$/ }).count(), 1);
+    await stockSwitch.click();
+    await page.waitForFunction(() => [...document.querySelectorAll('.part-card a')].some(link => link.textContent?.trim() === 'LM358DR'));
     await card('OPA333AIDBVR').getByRole('button', { name: '加入对比' }).click();
     await card('TL072CDR').getByRole('button', { name: '加入对比' }).click();
     await card('LM358DR').getByRole('button', { name: '加入对比' }).click();

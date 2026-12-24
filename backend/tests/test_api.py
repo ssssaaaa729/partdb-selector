@@ -85,7 +85,7 @@ def test_parameter_range_and_enum_filters_are_combined(client):
     assert names == ["LM358DR", "TL072CDR"]
 
 
-def test_in_stock_filter_excludes_zero_stock(client):
+def test_in_stock_filter_keeps_positive_and_uncounted_stock(client):
     response = client.post(
         "/api/parts/search",
         headers=auth_header(),
@@ -93,8 +93,8 @@ def test_in_stock_filter_excludes_zero_stock(client):
     )
     assert response.status_code == 200
     payload = response.json()
-    assert payload["total"] == 3
-    assert all(item["stock"] is not None and item["stock"] > 0 for item in payload["items"])
+    assert payload["total"] == 4
+    assert {item["id"] for item in payload["items"]} == {1002, 1004, 1005, 1006}
 
 
 def test_part_detail_exposes_lot_stock_and_datasheet_links(client):

@@ -359,8 +359,15 @@ class CatalogService:
                 continue
             if request.footprint_id is not None and part.footprint_id != request.footprint_id:
                 continue
-            if request.in_stock_only and (part.stock is None or part.stock <= 0):
-                continue
+            if request.in_stock_only:
+                # A broken sibling record makes the total unavailable, but does
+                # not erase an explicitly positive or unknown stock record.
+                available = part.has_unknown_stock or (part.stock is not None and part.stock > 0)
+                if not available and not any(
+                    row.stock_state == "known" and row.amount is not None and row.amount > 0
+                    for row in part.stock_by_location
+                ):
+                    continue
             if tokens:
                 haystack = self._haystack(part)
                 if not all(token in haystack for token in tokens):
@@ -374,10 +381,18 @@ class CatalogService:
                     continue
             results.append(part)
 
-        if request.sort == "stock_desc":
-            results.sort(key=lambda part: (-part.stock if part.stock is not None else float("inf"), part.name.casefold(), part.id))
-        elif request.sort == "stock_asc":
-            results.sort(key=lambda part: (part.stock if part.stock is not None else float("inf"), part.name.casefold(), part.id))
+        if request.sort in {"stock_desc", "stock_asc"}:
+            def stock_key(part: PartRecord) -> tuple:
+                # Exact totals and counted subtotals have separate rankings.
+                # Unknown/unavailable records have no numeric sort key.
+                label = (part.name.casefold(), part.id)
+                if part.stock_state in {"known", "mixed"} and part.stock is not None:
+                    group = 0 if part.stock_state == "known" else 1
+                    amount = -part.stock if request.sort == "stock_desc" else part.stock
+                    return (group, amount, *label)
+                return (2 if part.stock_state == "unknown" else 3, *label)
+
+            results.sort(key=stock_key)
         elif request.sort == "updated_desc":
             results.sort(key=lambda part: (part.updated_at or "", part.name.casefold(), part.id), reverse=True)
         else:
