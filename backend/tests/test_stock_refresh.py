@@ -4,6 +4,7 @@ from concurrent.futures import ThreadPoolExecutor, TimeoutError
 from threading import Event
 from copy import deepcopy
 from contextlib import contextmanager
+from tempfile import TemporaryDirectory
 
 import httpx
 from fastapi.testclient import TestClient
@@ -45,8 +46,12 @@ def live_catalog(monkeypatch):
     settings = Settings(_env_file=None, demo_mode=False, auth_mode="proxy",
                         partdb_base_url="https://partdb.example", partdb_readonly_token="test-only",
                         request_retries=0, cache_ttl_seconds=300)
-    with TestClient(main.create_app(settings)) as client:
-        yield client, state
+    # Observations now intentionally survive app/worker restart. Each isolated
+    # controlled site needs a fresh local database, not the real default path.
+    with TemporaryDirectory(prefix="selector-refresh-test-") as directory:
+        settings = settings.model_copy(update={"stock_observation_path": f"{directory}/observations.sqlite3"})
+        with TestClient(main.create_app(settings)) as client:
+            yield client, state
 
 
 def test_detail_stock_reads_real_source_within_catalog_cache_ttl(monkeypatch):

@@ -250,3 +250,16 @@ asyncio.run(run())
                 await process.wait()
             await catalog.aclose()
     asyncio.run(run())
+
+
+def test_fully_invalid_payload_keeps_last_trusted_amount_and_read_time(tmp_path):
+    async def run():
+        catalog = service(tmp_path)
+        first = await catalog.part_stock(77)
+        catalog.raw['partLots'][0]['amount'] = 'bad'
+        retained = await catalog.part_stock(77)
+        assert retained.stock_stale and retained.stock == first.stock
+        assert retained.stock_revision == first.stock_revision
+        assert retained.stock_source_loaded_at == first.stock_source_loaded_at
+        await catalog.aclose()
+    asyncio.run(run())

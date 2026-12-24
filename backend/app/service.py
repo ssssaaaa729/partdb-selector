@@ -561,7 +561,9 @@ class CatalogService:
             raw_storage_locations=storage,
             param_map={}, rules=self.rules, loaded_at=loaded_at,
         ).parts[0]
-        if normalized.id != part_id:
+        if (normalized.id != part_id
+                or (normalized.stock_state == "unavailable" and not any(
+                    row.stock_state in {"known", "unknown"} for row in normalized.stock_by_location))):
             raise UpstreamError("upstream_bad_response", "Part-DB 库存数据不完整或无法解析", 502)
         fields = self._summary_fields(normalized)
         return PartStock(
