@@ -4,6 +4,7 @@ import { useRoute, useRouter } from 'vue-router';
 import { ElNotification } from 'element-plus';
 import { api, ApiError } from '../api';
 import { forgetOperation, rememberOperation } from '../composables/stockOperationStorage';
+import { rememberStock } from '../stores/stockSync';
 import type { PartDetail, StockMovementResult } from '../types';
 
 const route = useRoute();
@@ -132,10 +133,10 @@ async function submit(): Promise<void> {
     if (!sameResult(result, command)) throw new Error('操作结果无法对应本次操作');
     if (result.status === 'succeeded') {
       forgetOperation(operationId);
-      // Show the success notice immediately, trigger one fresh stock read, and
-      // return to the detail page without changing login state.
+      // The receipt already carries an ordered observation when available.
+      // The detail view reads fresh stock on return; don't race it with a second read.
+      if (result.stock) rememberStock(result.stock);
       notifySuccess(result);
-      void api.getPartStock(partId).catch(() => undefined);
       await returnToPart();
       return;
     }

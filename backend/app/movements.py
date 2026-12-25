@@ -20,9 +20,10 @@ from urllib.parse import urlsplit
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from .concurrency import map_bounded
 from .config import Settings
 from .errors import ResourceNotFound, UpstreamError
-from .models import MAX_SAFE_INTEGER, PartStock, StockMovementCommand, StockMovementResult
+from .models import MAX_SAFE_INTEGER, LocationStock, PartStock, StockMovementCommand, StockMovementResult
 from .service import CatalogService
 
 
@@ -327,19 +328,21 @@ class StockMovementService:
         # Add permissions/locks to responses, never use catalog fields to authorize a write.
         updates = {"stock_write_enabled": self.enabled, "stock_write_reason": self.reason or None,
                    "pending_record_ids": self.journal.pending_records(stock.id) if self.journal else []}
-        if self.enabled and self.writer:
-            records = []
-            for record in stock.stock_by_location:
+        writer = self.writer
+        if self.enabled and writer:
+            async def verify_unit(record: LocationStock) -> LocationStock:
                 unit = "unverified"
                 if record.record_id is not None:
                     try:
-                        target = await asyncio.wait_for(self.writer.read_target(record.record_id),
+                        target = await asyncio.wait_for(writer.read_target(record.record_id),
                                                         self.settings.request_timeout_seconds)
                         if target.part_id == stock.id and target.record_id == record.record_id:
                             unit = target.unit
                     except Exception:
                         pass  # Read permission/freshness failure cannot grant write permission.
-                records.append(record.model_copy(update={"quantity_unit": unit}))
+                return record.model_copy(update={"quantity_unit": unit})
+
+            records = await map_bounded(stock.stock_by_location, self.settings.upstream_concurrency, verify_unit)
             updates["stock_by_location"] = records
             units = {record.record_id: record.quantity_unit for record in records}
             updates["locations"] = [record.model_copy(update={

@@ -20,6 +20,7 @@ from .adapter import (
     is_stock_parameter,
     load_rules,
 )
+from .concurrency import map_bounded
 from .config import Settings
 from .errors import ResourceNotFound, UpstreamError
 from .models import (
@@ -396,12 +397,18 @@ class CatalogService:
         async with self._stock_store.ordered() as db:
             self._stock_observations = self._stock_store.load(db)
             self._stock_failures = self._stock_store.failures(db)
-            for part in snapshot.parts:
-                if part.id in self._stock_observations or part.id in self._stock_failures:
-                    try:
-                        await self._observe_stock(part.id, db)
-                    except (UpstreamError, ResourceNotFound):
-                        pass  # Initial failed read: directory value is stale, not zero.
+            ids = [part.id for part in snapshot.parts
+                   if part.id in self._stock_observations or part.id in self._stock_failures]
+
+            async def refresh_one(part_id: int) -> None:
+                try:
+                    await self._observe_stock(part_id, db)
+                except (UpstreamError, ResourceNotFound):
+                    pass  # Initial failed read: directory value is stale, not zero.
+
+            # Reads for distinct parts can overlap; the synchronous observation
+            # saves still run on this event loop, inside the same write barrier.
+            await map_bounded(ids, self.settings.upstream_concurrency, refresh_one)
             self._stock_failures = self._stock_store.failures(db)
             snapshot = self._search_snapshot(snapshot)
         if request.category_id is not None and request.category_id not in snapshot.category_subtree:
@@ -412,13 +419,6 @@ class CatalogService:
         filters_by_name: dict[str, list[Any]] = defaultdict(list)
         for criterion in request.filters:
             filters_by_name[criterion.name].append(criterion)
-
-        part_instances: dict[int, dict[str, list[ParameterValue]]] = {}
-        for part in snapshot.parts:
-            grouped: dict[str, list[ParameterValue]] = defaultdict(list)
-            for param in part.parameters:
-                grouped[param.name].append(param)
-            part_instances[part.id] = grouped
 
         results: list[PartRecord] = []
         for part in snapshot.parts:
@@ -440,7 +440,10 @@ class CatalogService:
                 if not all(token in haystack for token in tokens):
                     continue
             if filters_by_name:
-                grouped = part_instances[part.id]
+                grouped: dict[str, list[ParameterValue]] = defaultdict(list)
+                for param in part.parameters:
+                    if param.name in filters_by_name:
+                        grouped[param.name].append(param)
                 if not all(
                     any(self._value_filter(grouped.get(name, []), name, criterion) for criterion in criteria)
                     for name, criteria in filters_by_name.items()
