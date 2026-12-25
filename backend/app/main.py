@@ -5,6 +5,7 @@ import binascii
 import logging
 import secrets
 from contextlib import asynccontextmanager
+from typing import Literal
 
 from fastapi import FastAPI, Path as ApiPath, Query, Request
 from fastapi.responses import JSONResponse
@@ -162,8 +163,10 @@ def create_app(settings: Settings | None = None, *, stock_writer: SafeStockWrite
         return await request.app.state.service.filters(category_id)
 
     @app.post("/api/parts/search", response_model=SearchResponse)
-    async def search_parts(request: Request, payload: SearchRequest) -> SearchResponse:
-        return await request.app.state.service.search(payload)
+    async def search_parts(
+        request: Request, payload: SearchRequest, stock: Literal["live", "preview", "refresh"] = "live",
+    ) -> SearchResponse:
+        return await request.app.state.service.search(payload, stock=stock)
 
     @app.get("/api/parts/{part_id}/stock", response_model=PartStock)
     async def get_part_stock(request: Request, part_id: int) -> PartStock:

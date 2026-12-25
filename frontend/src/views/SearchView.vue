@@ -43,6 +43,8 @@ let requestSequence = 0;
 let filterSequence = 0;
 let navigationSequence = 0;
 let resultKey = '';
+let refreshController: AbortController | undefined;
+const refreshingStock = ref(false);
 let syncedQueryKey = '';
 let metadataReady = false;
 let loadedFilterCategory: number | null | undefined;
@@ -104,20 +106,63 @@ function syncQuery(value = state()): void {
 }
 function saveCurrent(top = window.scrollY): void {
   if (lastResponse.value && resultKey) saveSearch(resultKey, { ...lastResponse.value,
-    items: retainConfirmedStock(items.value) }, top);
+    items: retainConfirmedStock(items.value, lastResponse.value.stock_revision) }, top);
+}
+function showCached(key: string): void {
+  const cached = cachedSearch(key);
+  if (!cached) return;
+  resultKey = key;
+  items.value = retainConfirmedStock(cached.response.items, cached.response.stock_revision);
+  total.value = cached.response.total;
+  lastResponse.value = { ...cached.response, items: items.value, stale: true };
 }
 async function runSearch(resetPage = false): Promise<void> {
   if (resetPage) page.value = 1;
   const request = ++requestSequence;
   const current = () => active && request === requestSequence;
+  refreshController?.abort();
+  const controller = new AbortController();
+  refreshController = controller;
   const requested = state();
+  const key = searchKey(requested);
   syncQuery(requested);
   loading.value = true;
+  refreshingStock.value = false;
   error.value = '';
-  // Keep cards visible, including detail's confirmed balance, while revalidating.
-  items.value = retainConfirmedStock(items.value);
+  if (resultKey !== key) {
+    saveCurrent();
+    resultKey = '';
+    items.value = [];
+    total.value = 0;
+    lastResponse.value = null;
+    showCached(key);
+  } else if (lastResponse.value) {
+    items.value = retainConfirmedStock(items.value, lastResponse.value.stock_revision);
+    lastResponse.value = { ...lastResponse.value, items: items.value, stale: true };
+  }
   const refreshIds = partsToRefresh();
   let stockFailed = false;
+  const render = (response: SearchResponse, final = true) => {
+    const stale = response.stale || stockFailed;
+    items.value = stale ? retainConfirmedStock(response.items, response.stock_revision) : response.items;
+    total.value = response.total;
+    lastResponse.value = { ...response, items: items.value, stale };
+    const completed = { ...requested, page: response.page, pageSize: response.page_size };
+    resultKey = final ? searchKey(completed) : key;
+    if (final) {
+      page.value = response.page;
+      pageSize.value = response.page_size;
+      if (!stale) acknowledgeParts(refreshIds);
+      syncQuery(completed);
+      saveCurrent();
+    }
+  };
+  const isCurrentResponse = (epoch: number) => {
+    if (!current()) return false;
+    // A detail or movement observation could have arrived mid-request.
+    if (epoch !== stockEpoch()) { void runSearch(false); return false; }
+    return true;
+  };
   try {
     if ((filtersLoading.value || loadedFilterCategory !== requested.category) && !await loadFilters()) return;
     if (!current()) return;
@@ -126,38 +171,55 @@ async function runSearch(resetPage = false): Promise<void> {
       in_stock_only: requested.stock, filters: buildCriteria(requested.drafts), page: requested.page,
       page_size: requested.pageSize, sort: requested.sort,
     };
-    await Promise.all(refreshIds.map(async (id) => {
-      try {
-        const stock = await api.getPartStock(id);
-        rememberStock(stock);
-        if (stock.stock_stale) stockFailed = true;
-      } catch { stockFailed = true; }
-    }));
-    if (!current()) return;
-    const epoch = stockEpoch();
-    const response = await api.searchParts(body);
-    if (!current()) return;
-    // A confirmed detail observation arriving after this query invalidates it.
-    if (epoch !== stockEpoch()) { void runSearch(false); return; }
-    page.value = response.page;
-    pageSize.value = response.page_size;
-    const stale = response.stale || stockFailed;
-    items.value = stale ? retainConfirmedStock(response.items) : response.items;
-    total.value = response.total;
-    lastResponse.value = { ...response, items: items.value, stale };
-    const completed = { ...requested, page: response.page, pageSize: response.page_size };
-    resultKey = searchKey(completed);
-    if (!stale) acknowledgeParts(refreshIds);
-    syncQuery(completed);
-    saveCurrent();
+    let epoch = stockEpoch();
+    let response = await api.searchParts(body, 'preview');
+    if (!isCurrentResponse(epoch)) return;
+    // Compatibility with a previous backend during an image switch. The current
+    // backend uses its shared observations, not a second browser stock fetch.
+    if (response.stock_refresh_needed === undefined && refreshIds.length) {
+      await Promise.all(refreshIds.map(async (id) => {
+        try {
+          const stock = await api.getPartStock(id);
+          if (!current()) return;
+          rememberStock(stock);
+          if (stock.stock_stale) stockFailed = true;
+        } catch { stockFailed = true; }
+      }));
+      if (!current()) return;
+      epoch = stockEpoch();
+      response = await api.searchParts(body);
+      if (!isCurrentResponse(epoch)) return;
+    }
+    refreshingStock.value = response.stock_refresh_needed === true;
+    render(response, !refreshingStock.value);
+    loading.value = false;
+    if (!refreshingStock.value) return;
+    // The server coalesces callers and waits at most a few seconds per request.
+    // A finite continuation handles long sweeps without permanent polling.
+    const deadline = Date.now() + 120_000;
+    while (current() && response.stock_refresh_needed && Date.now() < deadline) {
+      epoch = stockEpoch();
+      response = await api.searchParts(body, 'refresh', controller.signal);
+      if (!isCurrentResponse(epoch)) return;
+      render(response, !response.stock_refresh_needed);
+      if (response.stock_refresh_needed) await new Promise(resolve => setTimeout(resolve, 250));
+    }
+    if (current() && response.stock_refresh_needed) {
+      error.value = '库存仍在更新，已保留当前结果。';
+      if (lastResponse.value) lastResponse.value = { ...lastResponse.value, stale: true };
+    }
   } catch (err) {
     if (!current()) return;
     error.value = errorMessage(err);
-    // Never replace a failed read with zero/empty results, or reclassify a write.
-    items.value = retainConfirmedStock(items.value);
-    if (lastResponse.value) lastResponse.value = { ...lastResponse.value, items: items.value, stale: true };
+    if (lastResponse.value) {
+      items.value = retainConfirmedStock(items.value, lastResponse.value.stock_revision);
+      lastResponse.value = { ...lastResponse.value, items: items.value, stale: true };
+    }
   } finally {
-    if (current()) loading.value = false;
+    if (current()) {
+      loading.value = false;
+      refreshingStock.value = false;
+    }
   }
 }
 async function restoreRoute(restoreScroll = false): Promise<void> {
@@ -174,12 +236,7 @@ async function restoreRoute(restoreScroll = false): Promise<void> {
   drafts.value = initial.drafts;
   const key = searchKey(state());
   const cached = cachedSearch(key);
-  if (cached) {
-    resultKey = key;
-    items.value = retainConfirmedStock(cached.response.items);
-    total.value = cached.response.total;
-    lastResponse.value = { ...cached.response, items: items.value, stale: true };
-  }
+  if (cached) showCached(key);
   // Render controls and any cached cards while the initial search is in flight.
   initializing.value = false;
   const search = runSearch(false);
@@ -206,10 +263,7 @@ async function loadInitial(): Promise<void> {
     sort.value = initial.sort;
     page.value = initial.page;
     pageSize.value = initial.pageSize;
-    resultKey = searchKey(initial);
-    items.value = retainConfirmedStock(cached.response.items);
-    total.value = cached.response.total;
-    lastResponse.value = { ...cached.response, items: items.value, stale: true };
+    showCached(searchKey(initial));
   }
   try {
     const [categoryData, footprintData] = await Promise.all([
@@ -284,8 +338,8 @@ watch(() => route.query, () => {
     void restoreRoute(false);
   }
 });
-onBeforeRouteLeave(() => { saveCurrent(); requestSequence++; filterSequence++; navigationSequence++; });
-onBeforeUnmount(() => { active = false; requestSequence++; filterSequence++; navigationSequence++; });
+onBeforeRouteLeave(() => { saveCurrent(); requestSequence++; filterSequence++; navigationSequence++; refreshController?.abort(); });
+onBeforeUnmount(() => { active = false; requestSequence++; filterSequence++; navigationSequence++; refreshController?.abort(); });
 onMounted(loadInitial);
 </script>
 
@@ -366,7 +420,8 @@ onMounted(loadInitial);
         <div v-if="lastResponse?.stale || (error && lastResponse)" class="inline-banner" role="status">
           库存最后更新：{{ lastResponse?.source_loaded_at ? new Date(lastResponse.source_loaded_at).toLocaleString('zh-CN') : '暂无记录' }}
         </div>
-        <p v-if="(loading || initializing) && lastResponse" class="muted" role="status">正在同步库存与搜索结果…</p>
+        <p v-if="refreshingStock" class="muted" role="status">显示缓存结果，正在后台更新库存…</p>
+        <p v-else-if="(loading || initializing) && lastResponse" class="muted" role="status">正在同步库存与搜索结果…</p>
         <p v-else-if="error && lastResponse" class="muted" role="status">
           {{ error }} <button type="button" class="text-button" @click="retrySearch">重试</button>
         </p>
@@ -379,6 +434,10 @@ onMounted(loadInitial);
           <h3>这次查询没有完成</h3>
           <p>{{ error }}</p>
           <el-button type="primary" plain @click="retrySearch">重试</el-button>
+        </div>
+
+        <div v-else-if="!items.length && refreshingStock" class="results-state">
+          <p>缓存中暂无符合条件的器件，正在核对库存。</p>
         </div>
 
         <div v-else-if="!items.length" class="results-state empty-state">
@@ -408,8 +467,8 @@ onMounted(loadInitial);
               layout="sizes, prev, pager, next"
               :page-sizes="[12, 24, 48]"
               :total="total"
-              :page-size="pageSize"
-              :current-page="page"
+              :page-size="lastResponse?.page_size ?? pageSize"
+              :current-page="lastResponse?.page ?? page"
               @current-change="handlePageChange"
               @size-change="handlePageSizeChange"
             />

@@ -11,7 +11,7 @@ async function setup(query = '', extraCount = 0) {
   const page = await browser.newPage({ viewport: { width: 1280, height: 720 } });
   await page.clock.install();
   const state = { amounts: { 77: 8, 88: 10, 99: 0 }, revision: 100,
-    searches: [], reads: [], writes: [], failStock: false, failSearch: false, failMetadata: false, holdSearch: null };
+    searches: [], reads: [], writes: [], failStock: false, failSearch: false, failMetadata: false, holdSearch: null, previewAmounts: null, holdRefresh: null };
   const ids = [77, 88, 99, ...Array.from({ length: extraCount }, (_, i) => 100 + i)];
   ids.forEach(id => { state.amounts[id] ??= 5; });
   function stock(id) {
@@ -47,7 +47,13 @@ async function setup(query = '', extraCount = 0) {
       const body = route.request().postDataJSON();
       state.searches.push(body);
       if (state.failSearch) return route.fulfill({ status: 503, json: { detail: '搜索暂不可用' } });
-      let parts = ids.map(summary).filter(p => (!body.in_stock_only || p.stock > 0 || p.has_unknown_stock)
+      const mode = new URL(route.request().url()).searchParams.get('stock');
+      const modern = state.previewAmounts !== null;
+      const isPreview = modern && mode === 'preview';
+      let parts = ids.map(id => {
+        const part = summary(id);
+        return isPreview ? { ...part, stock: state.previewAmounts[id] } : part;
+      }).filter(p => (!body.in_stock_only || p.stock > 0 || p.has_unknown_stock)
         && (!body.q || `${p.name} target`.toLowerCase().includes(body.q.toLowerCase())));
       parts.sort((a, b) => {
         if (body.sort?.startsWith('stock_')) {
@@ -62,8 +68,11 @@ async function setup(query = '', extraCount = 0) {
       const number = Math.min(body.page || 1, Math.max(1, Math.ceil(parts.length / pageSize)));
       const payload = { items: parts.slice((number - 1) * pageSize, number * pageSize), total: parts.length,
         page: number, page_size: pageSize, stale: false, source_loaded_at: null, warnings: [] };
-      const hold = state.holdSearch;
-      state.holdSearch = null;
+      if (modern) Object.assign(payload, { stock_refresh_needed: isPreview,
+        stock_revision: String(state.revision) });
+      const hold = mode === 'refresh' ? state.holdRefresh : state.holdSearch;
+      if (mode === 'refresh') state.holdRefresh = null;
+      else state.holdSearch = null;
       if (hold) { hold.enter(); await hold.promise; }
       return route.fulfill({ json: payload });
     }
@@ -215,7 +224,7 @@ test('旧查询迟到不能覆盖新查询，列表不持续轮询库存或自�
     await page.getByRole('button', { name: '搜索', exact: true }).click();
     await page.waitForFunction(() => document.querySelectorAll('.part-card').length === 1
       && document.querySelector('.part-card')?.textContent.includes('Part 88'));
-    const older = page.waitForResponse(response => response.url().endsWith('/api/parts/search'));
+    const older = page.waitForResponse(response => new URL(response.url()).pathname === '/api/parts/search');
     release();
     await older;
     await page.clock.runFor(100);
@@ -246,4 +255,53 @@ test('返回时连目录元数据也读取失败，仍保旧结果及详情新�
     assert.equal(await page.locator('.part-card').first().getByRole('link').first().innerText(), 'Part 77');
     assert.equal(state.writes.length, 1);
   } finally { await browser.close(); }
+});
+
+
+test('新排序先显示当前条件的缓存结果，库存回查完成后更新排序和数量', async () => {
+  const { browser, page, state, card } = await setup('?page_size=1');
+  let release;
+  try {
+    let entered;
+    const ready = new Promise(resolve => { entered = resolve; });
+    state.previewAmounts = { ...state.amounts };
+    state.amounts[77] = 20;
+    state.holdRefresh = { enter: entered, promise: new Promise(resolve => { release = resolve; }) };
+    await page.locator('.sort-select').click();
+    await page.getByText('库存从高到低（免计数靠后）', { exact: true }).click();
+    await ready;
+    await page.getByText('显示缓存结果，正在后台更新库存…').waitFor();
+    await card(88).waitFor();
+    assert.equal(await card(77).count(), 0);
+    assert.match(await card(88).locator('.stock-number').innerText(), /10/);
+    assert.equal(state.reads.length, 0);
+    release();
+    await card(77).waitFor();
+    assert.equal(await card(88).count(), 0);
+    assert.match(await card(77).locator('.stock-number').innerText(), /20/);
+    assert.equal(await page.getByText('显示缓存结果，正在后台更新库存…').count(), 0);
+  } finally { release?.(); await browser.close(); }
+});
+
+
+test('上一条搜索的后台库存结果不能盖掉新关键词', async () => {
+  const { browser, page, state, card } = await setup();
+  let release;
+  try {
+    let entered;
+    const ready = new Promise(resolve => { entered = resolve; });
+    state.previewAmounts = { ...state.amounts };
+    state.holdRefresh = { enter: entered, promise: new Promise(resolve => { release = resolve; }) };
+    const input = page.getByRole('textbox', { name: '搜索器件' });
+    const submit = page.getByRole('button', { name: '搜索', exact: true });
+    await input.fill('Part 77'); await submit.click();
+    await ready;
+    await card(77).waitFor();
+    await input.fill('Part 88'); await submit.click();
+    await card(88).waitFor();
+    release();
+    await page.clock.runFor(300);
+    assert.equal(await card(77).count(), 0);
+    assert.equal(await card(88).count(), 1);
+  } finally { release?.(); await browser.close(); }
 });

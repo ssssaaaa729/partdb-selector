@@ -151,6 +151,8 @@ export interface SearchResponse {
   stale: boolean;
   source_loaded_at: string | null;
   warnings: string[];
+  stock_refresh_needed?: boolean;
+  stock_revision?: string;
 }
 
 export interface MetaResponse {

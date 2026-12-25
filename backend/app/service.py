@@ -2,13 +2,14 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import time
 from collections import defaultdict
 from contextlib import asynccontextmanager
 from dataclasses import replace
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from .adapter import (
     LocationValue,
@@ -44,6 +45,11 @@ from .models import (
 from .partdb import PartDBClient
 from .stock_observations import StockObservationStore
 
+logger = logging.getLogger(__name__)
+STOCK_SWEEP_INTERVAL = 15
+STOCK_SWEEP_READ_TIMEOUT = 4
+STOCK_SWEEP_WAIT = 5
+
 DEMO_CATALOG_PATH = Path(__file__).resolve().parent / "data" / "demo_catalog.json"
 
 
@@ -62,8 +68,9 @@ class CatalogService:
         self._expires_at = 0.0
         self._refresh_task: asyncio.Task[None] | None = None
         self._last_refresh_error = False
-        self._stock_observations: dict[int, PartStock] = {}
-        self._stock_failures: set[int] = set()
+        self._stock_refresh_task: asyncio.Task[None] | None = None
+        self._stock_refresh_after = 0.0
+        self._stock_refresh_incomplete = False
         observation_path = settings.stock_observation_path
         if observation_path is None:
             observation_path = (str(Path(settings.stock_journal_path).with_suffix(".observations.sqlite3")) if settings.stock_journal_path
@@ -77,12 +84,13 @@ class CatalogService:
         self._stock_store = StockObservationStore(observation_path, settings.partdb_base_url.rstrip("/"))
 
     async def aclose(self) -> None:
-        if self._refresh_task is not None and not self._refresh_task.done():
-            self._refresh_task.cancel()
-            try:
-                await self._refresh_task
-            except asyncio.CancelledError:
-                pass
+        for task in (self._refresh_task, self._stock_refresh_task):
+            if task is not None and not task.done():
+                task.cancel()
+                try:
+                    await task
+                except asyncio.CancelledError:
+                    pass
         if self.client is not None:
             await self.client.aclose()
         self._stock_store.close()
@@ -363,7 +371,9 @@ class CatalogService:
             ]
         ).casefold()
 
-    def _search_snapshot(self, snapshot: Snapshot) -> Snapshot:
+    def _search_snapshot(
+        self, snapshot: Snapshot, observations: dict[int, PartStock], failures: set[int],
+    ) -> Snapshot:
         """Overlay shared, ordered observations BEFORE membership/order/pagination."""
         def locations(values: list[LocationStock]) -> list[LocationValue]:
             return [LocationValue(**{
@@ -373,8 +383,8 @@ class CatalogService:
         parts: list[PartRecord] = []
         stale = snapshot.stale
         for part in snapshot.parts:
-            observed = self._stock_observations.get(part.id)
-            stale = stale or part.id in self._stock_failures
+            observed = observations.get(part.id)
+            stale = stale or part.id in failures
             if observed is None:
                 parts.append(part)
                 continue
@@ -389,28 +399,97 @@ class CatalogService:
             stale = stale or observed.stock_stale
         return replace(snapshot, parts=parts, stale=stale)
 
-    async def search(self, request: SearchRequest) -> SearchResponse:
+    async def _sweep_stock(self, ids: list[int]) -> None:
+        async def fetch(part_id: int) -> PartStock | str:
+            try:
+                return await asyncio.wait_for(self._read_part_stock(part_id), STOCK_SWEEP_READ_TIMEOUT)
+            except (UpstreamError, ResourceNotFound, TimeoutError) as exc:
+                return getattr(exc, "message", "库存回查超时或不可用")
+
+        self._stock_refresh_incomplete = False
+        try:
+            # Keep upstream capacity for interactive reads. No network await
+            # ever runs inside the stock write barrier in this path.
+            batch_size = min(2, self.settings.upstream_concurrency)
+            for offset in range(0, len(ids), batch_size):
+                batch = ids[offset : offset + batch_size]
+                for _ in range(2):
+                    async with self._stock_store.ordered() as db:
+                        guard = self._stock_store.revision(db)
+                    values = await map_bounded(batch, batch_size, fetch)
+                    async with self._stock_store.ordered() as db:
+                        if self._stock_store.revision(db) != guard:
+                            # A read or movement overlapped the fetch. Re-read
+                            # rather than assigning a newer revision to old data.
+                            continue
+                        for part_id, value in zip(batch, values):
+                            if isinstance(value, PartStock):
+                                self._stock_store.clear_failure(db, part_id)
+                                self._stock_store.save(db, value)
+                            else:
+                                self._retain_failed_stock(db, part_id, value)
+                    break
+                else:
+                    self._stock_refresh_incomplete = True
+        except Exception as exc:
+            self._stock_refresh_incomplete = True
+            logger.warning("Stock search refresh stopped (%s)", type(exc).__name__)
+        finally:
+            self._stock_refresh_after = time.monotonic() + STOCK_SWEEP_INTERVAL
+
+    async def search(
+        self, request: SearchRequest, *, stock: Literal["live", "preview", "refresh"] = "live",
+    ) -> SearchResponse:
         snapshot = await self.get_snapshot()
-        # A directory collection has no source version. Revalidate all observed
-        # parts at the source on each search rather than pinning a detail forever.
-        # Hold the shared barrier across revalidation AND snapshot construction.
-        async with self._stock_store.ordered() as db:
-            self._stock_observations = self._stock_store.load(db)
-            self._stock_failures = self._stock_store.failures(db)
-            ids = [part.id for part in snapshot.parts
-                   if part.id in self._stock_observations or part.id in self._stock_failures]
+        if request.category_id is not None and request.category_id not in snapshot.category_subtree:
+            raise ResourceNotFound("分类不存在")
+        needed = False
+        if stock == "live":
+            # Compatibility path for existing API consumers.
+            async with self._stock_store.ordered() as db:
+                observations = self._stock_store.load(db)
+                failures = self._stock_store.failures(db)
+                ids = [part.id for part in snapshot.parts if part.id in observations or part.id in failures]
 
-            async def refresh_one(part_id: int) -> None:
-                try:
-                    await self._observe_stock(part_id, db)
-                except (UpstreamError, ResourceNotFound):
-                    pass  # Initial failed read: directory value is stale, not zero.
+                async def refresh_one(part_id: int) -> None:
+                    try:
+                        await self._observe_stock(part_id, db)
+                    except (UpstreamError, ResourceNotFound):
+                        pass
 
-            # Reads for distinct parts can overlap; the synchronous observation
-            # saves still run on this event loop, inside the same write barrier.
-            await map_bounded(ids, self.settings.upstream_concurrency, refresh_one)
-            self._stock_failures = self._stock_store.failures(db)
-            snapshot = self._search_snapshot(snapshot)
+                await map_bounded(ids, self.settings.upstream_concurrency, refresh_one)
+                revision = self._stock_store.revision(db)
+                if ids:
+                    observations = self._stock_store.load(db)
+                    failures = self._stock_store.failures(db)
+                snapshot = self._search_snapshot(snapshot, observations, failures)
+        else:
+            revision, observations, failures = await self._stock_store.read_committed()
+            ids = [part.id for part in snapshot.parts if part.id in observations or part.id in failures]
+            task = self._stock_refresh_task
+            due = bool(ids) and time.monotonic() >= self._stock_refresh_after
+            if stock == "refresh" and due and (task is None or task.done()):
+                task = self._stock_refresh_task = asyncio.create_task(self._sweep_stock(ids))
+            if stock == "refresh":
+                catalog_job = self._refresh_task if snapshot.stale and not self._last_refresh_error else None
+                tasks = [job for job in (task, catalog_job) if job is not None and not job.done()]
+                if tasks:
+                    # All clients join the same sweep. A slow upstream cannot
+                    # hold a single HTTP request open indefinitely.
+                    await asyncio.wait(tasks, timeout=STOCK_SWEEP_WAIT)
+                    revision, observations, failures = await self._stock_store.read_committed()
+                    snapshot = await self.get_snapshot()
+            running = self._stock_refresh_task is not None and not self._stock_refresh_task.done()
+            catalog_loading = (snapshot.stale and not self._last_refresh_error and self._refresh_task is not None
+                               and not self._refresh_task.done())
+            needed = running or catalog_loading or (stock == "preview" and due and (task is None or task.done()))
+            snapshot = self._search_snapshot(snapshot, observations, failures)
+            if self._stock_refresh_incomplete:
+                snapshot = replace(snapshot, stale=True)
+        result = self._filter_search_snapshot(request, snapshot)
+        return result.model_copy(update={"stock_refresh_needed": needed, "stock_revision": str(revision)})
+
+    def _filter_search_snapshot(self, request: SearchRequest, snapshot: Snapshot) -> SearchResponse:
         if request.category_id is not None and request.category_id not in snapshot.category_subtree:
             raise ResourceNotFound("分类不存在")
         category_ids = set(snapshot.category_subtree[request.category_id]) if request.category_id is not None else None
@@ -493,14 +572,13 @@ class CatalogService:
         failure = None
         async with self._stock_store.ordered() as db:
             state = {"invalidate": False}
-            self._stock_observations = self._stock_store.load(db)
             try:
                 yield state
             except BaseException as exc:
                 failure = exc
             finally:
                 if state["invalidate"]:
-                    previous = self._stock_observations.get(part_id)
+                    previous = self._stock_store.get(db, part_id)
                     def mask(record: LocationStock) -> LocationStock:
                         if record.stock_state != "known" or (record_id is not None and record.record_id != record_id):
                             return record
@@ -515,31 +593,32 @@ class CatalogService:
                         stock_by_location=[mask(item) for item in previous.stock_by_location] if previous else [],
                         stock_error="变动后的库存余额尚未核实",
                     )
-                    self._stock_observations[part_id] = self._stock_store.save(db, stock)
+                    self._stock_store.save(db, stock)
         if failure is not None:
             raise failure
 
+    def _retain_failed_stock(self, db, part_id: int, message: str) -> PartStock | None:
+        self._stock_store.failed(db, part_id, message)
+        previous = self._stock_store.get(db, part_id)
+        if previous is None:
+            return None
+        return self._stock_store.save(db, previous.model_copy(update={"stock_stale": True, "stock_error": message}),
+                                      advance=False)
+
     async def _observe_stock(self, part_id: int, db) -> PartStock:
-        advance = True
         try:
             observation = await self._read_part_stock(part_id)
-            self._stock_store.clear_failure(db, part_id)
         except (UpstreamError, ResourceNotFound) as exc:
-            self._stock_store.failed(db, part_id, getattr(exc, "message", "库存记录暂不可用"))
-            advance = False
-            previous = self._stock_observations.get(part_id)
-            if previous is None:
+            retained = self._retain_failed_stock(db, part_id, exc.message)
+            if retained is None:
                 raise
-            observation = previous.model_copy(update={"stock_stale": True,
-                "stock_error": getattr(exc, "message", "库存记录暂不可用")})
-        observation = self._stock_store.save(db, observation, advance=advance)
-        self._stock_observations[part_id] = observation
-        return observation
+            return retained
+        self._stock_store.clear_failure(db, part_id)
+        return self._stock_store.save(db, observation)
 
     async def part_stock(self, part_id: int) -> PartStock:
         failure = None
         async with self._stock_store.ordered() as db:
-            self._stock_observations = self._stock_store.load(db)
             try:
                 observation = await self._observe_stock(part_id, db)
             except (UpstreamError, ResourceNotFound) as exc:
