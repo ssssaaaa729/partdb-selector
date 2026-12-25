@@ -23,10 +23,11 @@ export function acknowledgeParts(ids: number[]): void {
 }
 
 // Used only for explicitly stale fallback cards. Server owns membership/order/total.
-export function retainConfirmedStock(items: PartSummary[]): PartSummary[] {
+export function retainConfirmedStock(items: PartSummary[], revision?: string): PartSummary[] {
+  const watermark = revision === undefined ? null : BigInt(revision);
   return items.map((item) => {
     const stock = observations.get(item.id);
-    if (!stock) return item;
+    if (!stock || (watermark !== null && BigInt(stock.stock_revision) <= watermark)) return item;
     return { ...item, stock: stock.stock, stock_source: stock.stock_source,
       stock_state: stock.stock_state, has_unknown_stock: stock.has_unknown_stock,
       locations: stock.locations };

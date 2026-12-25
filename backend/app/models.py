@@ -148,6 +148,8 @@ class SearchResponse(BaseModel):
     stale: bool = False
     source_loaded_at: str | None = None
     warnings: list[str] = Field(default_factory=list)
+    stock_refresh_needed: bool = False
+    stock_revision: str = "0"
 
 
 class FilterOption(BaseModel):

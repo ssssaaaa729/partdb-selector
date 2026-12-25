@@ -1,6 +1,5 @@
 """07: full search API + controlled 05 writes; never a production Part-DB proof."""
 import asyncio
-import asyncio
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from copy import deepcopy
@@ -41,6 +40,11 @@ def search_site(monkeypatch, tmp_path, *, upstream_concurrency=8):
         if path == "/api/info":
             return httpx.Response(200, json={"version": "test-only"})
         if path.startswith("/api/parts/"):
+            pid = int(path.rsplit("/", 1)[1])
+            if capture := state.get("capture_stock_read"):
+                captured = raw(pid)
+                await capture(pid)
+                return httpx.Response(200, json=captured)
             if probe := state.get("stock_read_probe"):
                 await probe()
             if writer.http_read_fail:
@@ -73,8 +77,8 @@ def search_site(monkeypatch, tmp_path, *, upstream_concurrency=8):
         yield client, writer, state, app.state.service
 
 
-def search(client, **changes):
-    response = client.post("/api/parts/search", json={
+def search(client, *, stock="live", **changes):
+    response = client.post("/api/parts/search", params={"stock": stock}, json={
         "q": "target", "category_id": 1, "footprint_id": 4,
         "filters": [{"name": "带宽", "min": 5, "max": 15}],
         "in_stock_only": True, "sort": "stock_desc", "page_size": 1, **changes,
@@ -199,3 +203,102 @@ def test_search_revalidates_with_bounded_overlap_before_stock_sorting(monkeypatc
         result = search(client)
         assert (result["total"], result["items"][0]["id"], result["items"][0]["stock"]) == (3, 77, 20)
         assert (reads, peak) == (3, 2)
+
+
+def test_search_preview_uses_committed_stock_while_a_shared_refresh_waits(monkeypatch, tmp_path):
+    with search_site(monkeypatch, tmp_path, upstream_concurrency=2) as (client, writer, state, _):
+        assert client.get("/api/parts/77/stock").json()["stock"] == 8
+        writer.change(501, amount=20)
+        started, release = Event(), Event()
+        reads = 0
+
+        async def slow_read():
+            nonlocal reads
+            reads += 1
+            started.set()
+            await asyncio.to_thread(release.wait, 4)
+
+        state["stock_read_probe"] = slow_read
+        preview = search(client, stock="preview")
+        assert (preview["items"][0]["id"], preview["items"][0]["stock"]) == (88, 10)
+        assert preview["stock_refresh_needed"] is True and reads == 0
+        with ThreadPoolExecutor(3) as pool:
+            first = pool.submit(search, client, stock="refresh")
+            try:
+                assert started.wait(1)
+                second = pool.submit(search, client, stock="refresh")
+                cached = pool.submit(search, client, stock="preview", q="Part 77").result(timeout=1)
+                assert cached["items"][0]["stock"] == 8
+                assert cached["stock_refresh_needed"] is True
+            finally:
+                release.set()
+            for future in (first, second):
+                updated = future.result(timeout=2)
+                assert (updated["items"][0]["id"], updated["items"][0]["stock"]) == (77, 20)
+                assert updated["stock_refresh_needed"] is False
+        assert reads == 1
+        assert search(client, stock="preview")["stock_refresh_needed"] is False
+
+
+def test_background_search_cannot_block_detail_or_publish_a_pre_movement_balance(monkeypatch, tmp_path):
+    with search_site(monkeypatch, tmp_path) as (client, _, state, _):
+        assert client.get("/api/parts/77/stock").json()["stock"] == 8
+        entered, release = Event(), Event()
+        reads_77 = 0
+
+        async def blocked_first_read(pid):
+            nonlocal reads_77
+            if pid == 77:
+                reads_77 += 1
+                if reads_77 == 1:
+                    entered.set()
+                    await asyncio.to_thread(release.wait, 4)
+
+        state["capture_stock_read"] = blocked_first_read
+        with ThreadPoolExecutor(3) as pool:
+            sweep = pool.submit(search, client, stock="refresh")
+            try:
+                assert entered.wait(1)
+                detail = pool.submit(client.get, "/api/parts/88/stock").result(timeout=1)
+                assert detail.status_code == 200
+                movement = pool.submit(post, client, command(direction="return", quantity=12)).result(timeout=1)
+                assert movement.json()["status"] == "succeeded"
+                cached = search(client, stock="preview", q="Part 77")
+                assert cached["items"][0]["stock"] == 20
+            finally:
+                release.set()
+            final = sweep.result(timeout=2)
+        assert reads_77 == 3  # Old background read, movement readback, then guarded retry.
+        assert (final["items"][0]["id"], final["items"][0]["stock"]) == (77, 20)
+
+
+def test_background_search_read_failure_preserves_last_confirmed_stock(monkeypatch, tmp_path):
+    with search_site(monkeypatch, tmp_path) as (client, writer, _, _):
+        assert client.get("/api/parts/77/stock").json()["stock"] == 8
+        writer.http_read_fail = True
+        fallback = search(client, stock="refresh", q="Part 77")
+        assert fallback["stale"] is True and fallback["stock_refresh_needed"] is False
+        assert fallback["items"][0]["stock"] == 8
+
+
+def test_search_preview_does_not_wait_for_foreground_inventory_lock(monkeypatch, tmp_path):
+    with search_site(monkeypatch, tmp_path) as (client, writer, state, _):
+        assert client.get("/api/parts/77/stock").json()["stock"] == 8
+        writer.change(501, amount=20)
+        entered, release = Event(), Event()
+
+        async def slow_read():
+            entered.set()
+            await asyncio.to_thread(release.wait, 4)
+
+        state["stock_read_probe"] = slow_read
+        with ThreadPoolExecutor(2) as pool:
+            foreground = pool.submit(client.get, "/api/parts/77/stock")
+            try:
+                assert entered.wait(1)
+                cached = pool.submit(search, client, stock="preview", q="Part 77").result(timeout=1)
+                assert cached["items"][0]["stock"] == 8
+            finally:
+                release.set()
+            assert foreground.result(timeout=2).json()["stock"] == 20
+        assert search(client, stock="preview", q="Part 77")["items"][0]["stock"] == 20

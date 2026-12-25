@@ -77,10 +77,11 @@ export const api = {
   getFilters(categoryId: number): Promise<FiltersResponse> {
     return request(`/filters?category_id=${encodeURIComponent(categoryId)}`);
   },
-  searchParts(body: SearchRequest): Promise<SearchResponse> {
-    return request('/parts/search', {
+  searchParts(body: SearchRequest, stock: 'live' | 'preview' | 'refresh' = 'live', signal?: AbortSignal): Promise<SearchResponse> {
+    return request(stock === 'live' ? '/parts/search' : `/parts/search?stock=${stock}`, {
       method: 'POST',
       body: JSON.stringify(body),
+      signal,
     });
   },
   async submitStockMovement(partId: number, command: StockMovementCommand): Promise<StockMovementResult> {
