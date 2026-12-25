@@ -23,3 +23,11 @@ npm-debug.log*
 
 
 给朋友的现状说明.md
+
+# durable operation journal (local runtime state, never commit)
+*.sqlite3
+*.sqlite3-wal
+*.sqlite3-shm
+
+# local acceptance logs, never production evidence
+.stock-acceptance/

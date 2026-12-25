@@ -5,8 +5,12 @@ import type {
   FootprintRef,
   MetaResponse,
   PartDetail,
+  PartStock,
   SearchRequest,
   SearchResponse,
+  StockHistoryItem,
+  StockMovementCommand,
+  StockMovementResult,
 } from './types';
 
 const API_BASE = (import.meta.env.VITE_API_BASE || '/api').replace(/\/+$/, '');
@@ -78,6 +82,30 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(body),
     });
+  },
+  async submitStockMovement(partId: number, command: StockMovementCommand): Promise<StockMovementResult> {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 15000);
+    try {
+      return await request<StockMovementResult>(`/parts/${partId}/stock-movements`, {
+        method: 'POST',
+        headers: { 'X-Selector-Stock-Command': '1' },
+        signal: controller.signal,
+        body: JSON.stringify(command),
+      });
+    } finally { clearTimeout(timeout); }
+  },
+  getStockOperation(operationId: string, signal?: AbortSignal): Promise<StockMovementResult> {
+    return request(`/stock-operations/${encodeURIComponent(operationId)}`, { cache: 'no-store', signal });
+  },
+  getPendingStockOperations(partId: number, signal?: AbortSignal): Promise<StockMovementResult[]> {
+    return request(`/parts/${partId}/stock-operations`, { cache: 'no-store', signal });
+  },
+  getStockHistory(limit = 200): Promise<StockHistoryItem[]> {
+    return request(`/stock-history?limit=${encodeURIComponent(limit)}`, { cache: 'no-store' });
+  },
+  getPartStock(partId: number): Promise<PartStock> {
+    return request(`/parts/${partId}/stock`);
   },
   getPart(partId: number): Promise<PartDetail> {
     return request(`/parts/${partId}`);

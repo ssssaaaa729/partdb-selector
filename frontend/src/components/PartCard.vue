@@ -10,17 +10,24 @@ const compare = useCompare();
 const inCompare = computed(() => compare.has(props.part.id));
 
 const stockText = computed(() => {
-  if (props.part.stock_source === 'unknown') return '—';
-  const value = Number(props.part.stock);
-  if (!Number.isFinite(value)) return '—';
-  return Number.isInteger(value) ? String(value) : value.toFixed(2);
+  const stock = props.part.stock;
+  if (props.part.stock_state === 'unknown') return '免计数取用';
+  if (props.part.stock_state === 'unavailable') return '—';
+  const value = Number(stock);
+  const amount = Number.isFinite(value) ? (Number.isInteger(value) ? String(value) : value.toFixed(2)) : '—';
+  return props.part.stock_state === 'mixed' ? `已计数 ${amount} 个，另有免计数库存` : amount;
 });
 
+const stockClass = computed(() => ({
+  'stock-number--zero': props.part.stock_state === 'known' && props.part.stock === 0,
+}));
+
 const stockSourceLabel = computed(() => {
-  if (props.part.stock_source === 'parameter') return '现存数量';
-  if (props.part.stock_source === 'lots') return '库位合计';
-  return '';
+  if (props.part.has_unknown_stock) return '实物以现场为准';
+  if (props.part.stock_state === 'unavailable') return '';
+  return props.part.stock_source === 'lots' ? '来自 Part-DB 库存记录' : '来自 Part-DB 总库存';
 });
+
 
 const locationText = computed(() => {
   const locations = props.part.locations.map((item) => item.location).filter(Boolean);
@@ -75,7 +82,7 @@ function toggleCompare(): void {
         </div>
         <div class="meta-item">
           <span class="meta-label">库存</span>
-          <span class="stock-number" :class="{ 'stock-number--zero': part.stock <= 0 }">{{ stockText }}</span>
+          <span class="stock-number" :class="stockClass">{{ stockText }}</span>
           <span v-if="stockSourceLabel" class="stock-source">{{ stockSourceLabel }}</span>
         </div>
       </div>

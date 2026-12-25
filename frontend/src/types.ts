@@ -30,10 +30,15 @@ export interface DatasheetLink {
 }
 
 export interface LocationStock {
+  record_id: number | null;
+  part_id: number;
+  location_id: number | null;
   location: string;
   amount: number | null;
   origin: 'lots' | 'note';
+  stock_state: 'known' | 'unknown' | 'missing' | 'invalid';
   instock_unknown: boolean;
+  quantity_unit: 'piece' | 'unsupported' | 'unverified';
 }
 
 export interface PartSummary {
@@ -44,8 +49,10 @@ export interface PartSummary {
   manufacturer: string | null;
   category: CategoryRef | null;
   footprint: FootprintRef | null;
-  stock: number;
-  stock_source: 'parameter' | 'lots' | 'partdb_total' | 'unknown';
+  stock: number | null;
+  stock_source: 'lots' | 'partdb_total' | 'unknown';
+  stock_state: 'known' | 'unknown' | 'mixed' | 'unavailable';
+  has_unknown_stock: boolean;
   locations: LocationStock[];
   core_parameters: ParameterView[];
   datasheet_links: DatasheetLink[];
@@ -53,7 +60,25 @@ export interface PartSummary {
   updated_at: string | null;
 }
 
-export interface PartDetail extends PartSummary {
+export interface PartStock {
+  id: number;
+  stock: number | null;
+  stock_source: PartSummary['stock_source'];
+  stock_state: PartSummary['stock_state'];
+  has_unknown_stock: boolean;
+  locations: LocationStock[];
+  stock_by_location: LocationStock[];
+  location_notes: string[];
+  stock_source_loaded_at: string | null;
+  stock_stale: boolean;
+  stock_revision: string;
+  stock_error: string | null;
+  stock_write_enabled: boolean;
+  stock_write_reason: string | null;
+  pending_record_ids: number[];
+}
+
+export interface PartDetail extends PartSummary, PartStock {
   parameters: ParameterView[];
   stock_by_location: LocationStock[];
   location_notes: string[];
@@ -143,4 +168,32 @@ export interface MetaResponse {
   };
   partdb_public_url: string;
   compare_limit: number;
+}
+
+
+export interface StockMovementCommand {
+  operation_id: string;
+  record_id: number;
+  direction: 'take' | 'return';
+  quantity: number;
+}
+
+export interface StockMovementResult extends StockMovementCommand {
+  part_id: number;
+  status: 'succeeded' | 'rejected' | 'pending';
+  code: string;
+  message: string;
+  created_at: string;
+  updated_at: string;
+  location: string | null;
+  before_amount: number | null;
+  after_amount: number | null;
+  stock: PartStock | null;
+  confirmed_amount?: number | null;
+  target_observed_at?: string | null;
+  part_name?: string | null;
+}
+
+export interface StockHistoryItem extends StockMovementResult {
+  part_name: string | null;
 }

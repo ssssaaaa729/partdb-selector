@@ -125,7 +125,7 @@ PARTDB_READONLY_TOKEN=只读账号的Token
 # 或 PARTDB_TOKEN_FILE=...
 ```
 
-Part-DB 是唯一权威库存来源；只读站本身不提供任何写接口，也没有任意转发 Part-DB API 的代理。
+Part-DB 是唯一权威库存来源；查询链路保持只读，没有任意转发 Part-DB API 的代理。可选的本地库存写入扩展由服务端显式注入 `PartDBStockWriter`，默认关闭，详见 `docs/stock-movements.md`。
 
 ## Docker Compose
 
@@ -198,8 +198,8 @@ docker compose up -d --build
 
 - **分页**：API Platform 的 `page` / `itemsPerPage`；读取 `hydra:member`、`hydra:totalItems`、`hydra:view`，循环取完并缓存 60 秒。
 - **完整参数**：类别列表中的 `parameters` 常常只有 id/name；服务端按 `/api/parameters/{id}` 补读 symbol/unit 等字段。
-- **库存数量**：优先取器件参数名 `现存数量`（或符号 `QTY`）的数值；没有时使用 `total_instock` / 各 `partLots` 合计。前端显示来源标记。
-- **位置**：解析器件 `comment` 中行首 `位置：...` 的文本，并合并 Part-DB `partLots` 里的 `storage_location`；顶部“各位置库存”来自批次合计，没有批次时使用备注位置。
+- **库存数量**：以 Part-DB 的 `partLots` 库存记录为唯一优先来源；每份记录保留原始 ID、器件 ID、库位 ID/文字、数量和数量未知状态。同一库位的多份记录不合并。`instock_unknown=true` 显示「免计数取用」；明确 0 仍显示为 0。无批次记录时仅可使用 Part-DB 提供的 `total_instock` 汇总，不使用 `现存数量`/`QTY` 参数覆盖真实库存。缺失或解析失败不会变成 0，也不会变成免计数。
+- **位置**：解析器件 `comment` 中行首 `位置：...` 的文本，并合并 Part-DB `partLots` 里的 `storage_location`；详情按每份真实库存记录分别展示；备注位置单独显示，不推定数量或库存记录 ID。
 - **数据手册**：读取 `comment` 中带“数据手册 / datasheet”的 Markdown 链接（例如 `数据手册：[TI 数据手册](https://...)`）；`manufacturer_product_url` 作为“厂商页面”另行展示。
 - **过滤条件**：不直接透传任意查询参数。服务端构建白名单 DTO，只输出页面需要的字段；不输出原始 comment、附件、订单/供应商、用户、Token 或任意字段。`comment` 仅在内部解析位置与数据手册链接。
 - **动态筛选**：选类别后，从该类别（及其子类）的类别参数定义 + 当前器件实际参数值推断：
@@ -251,3 +251,7 @@ npm run build
 - 建立 Part-DB 分类/参数名称 → 筛选类型的 JSON 映射（当前保留自动推断；`category_parameter_map` 为空）。
 - 若库存规模增大，可在保持 Part-DB 权威性的前提下加入持久化只读快照/索引。
 - 用户提供的“搜索/选型”子域与 HTTPS 反代就绪后，按 [docs/deployment.md](docs/deployment.md) 与管理员共同上线。
+
+### 库存页面行为回归
+
+演示数据包含明确 0、正数、免计数与混合库存，LM358 的旧 QTY 参数刻意与真实库存 0 不同。页面测试通过真实本地演示 API 验证搜索卡片、详情及对比中的 DOM 和交互，不连接生产。启动演示后端（`SELECTOR_DEMO_MODE=true`、`SELECTOR_AUTH_MODE=proxy`，仅监听本地）与前端后，在 frontend 运行 `npm run test:pages`；默认 URL 为 `http://127.0.0.1:5173`，可用 `SELECTOR_TEST_URL` 指定。脚本使用已可用的 Playwright/Chromium；复用工具运行时可设置 `PLAYWRIGHT_MODULE_PATH` 为其 playwright 包目录，无需修改项目依赖；浏览器版本与运行时不同时，可用 `SELECTOR_TEST_BROWSER` 指向本机已有 Chromium 可执行文件。

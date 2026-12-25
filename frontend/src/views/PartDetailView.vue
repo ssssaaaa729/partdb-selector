@@ -1,37 +1,83 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
+import { useRouter } from 'vue-router';
 import { ElMessage } from 'element-plus';
 import { ArrowLeft, Check, Document, Location, Plus } from '@element-plus/icons-vue';
 import AppLoading from '../components/AppLoading.vue';
 import { api } from '../api';
-import type { PartDetail } from '../types';
+import type { LocationStock, PartDetail, PartStock, StockMovementResult } from '../types';
+import { useStockOperationRecovery } from '../composables/useStockOperationRecovery';
 import { useCompare } from '../stores/compare';
+import { rememberStock } from '../stores/stockSync';
 
 const props = defineProps<{ id: string }>();
+const router = useRouter();
 const compare = useCompare();
 const detail = ref<PartDetail | null>(null);
 const loading = ref(true);
 const error = ref('');
+const stockRefreshing = ref(false);
+let stockGeneration = 0;
+let deferredRecoveryResults: StockMovementResult[] = [];
+let retryCurrentStock = () => {};
+const stockRequestError = ref('');
+const stockFields = ['stock', 'stock_source', 'stock_state', 'has_unknown_stock', 'locations',
+  'stock_by_location', 'location_notes', 'stock_source_loaded_at', 'stock_stale',
+  'stock_revision', 'stock_error', 'stock_write_enabled', 'stock_write_reason', 'pending_record_ids'] as const;
+
+function applyStock(stock: PartStock): boolean {
+  if (!detail.value || stock.id !== detail.value.id) return false;
+  if (BigInt(stock.stock_revision) < BigInt(detail.value.stock_revision)) return false;
+  const next = { ...detail.value };
+  for (const field of stockFields) (next as Record<string, unknown>)[field] = stock[field];
+  detail.value = next;
+  rememberStock(stock);
+  stockRequestError.value = '';
+  return true;
+}
+let refreshAfterSuccess = false;
+function triggerSuccessRefresh(): void {
+  if (!refreshAfterSuccess) return;
+  refreshAfterSuccess = false;
+  if (!document.hidden) retryCurrentStock();
+}
+function queueSuccessRefresh(): void {
+  refreshAfterSuccess = true;
+  if (!document.hidden) triggerSuccessRefresh();
+}
+
+function recoveredResult(result: StockMovementResult): void {
+  if (!detail.value) { deferredRecoveryResults.push(result); return; }
+  // A result notice is independent of accepting its inventory observation.
+  // Never promote a stale/no-stock receipt to the current observation revision.
+  const accepted = result.stock ? applyStock(result.stock) : false;
+  if (accepted) {
+    stockGeneration++;
+    stockRefreshing.value = false;
+  }
+  if (result.status !== 'pending') {
+    detail.value = { ...detail.value,
+      pending_record_ids: detail.value.pending_record_ids.filter(id => id !== result.record_id) };
+  }
+  if (result.status === 'succeeded') {
+    if (!result.stock || result.stock.stock_stale) {
+      stockRequestError.value = '操作已确认成功，库存余额尚未核实，正在同步最新库存';
+    }
+    queueSuccessRefresh();
+  }
+}
+const recovery = useStockOperationRecovery(() => Number(props.id), recoveredResult);
+const { pendingRecordIds: recoveryPendingRecords } = recovery;
 
 const inCompare = computed(() => !!detail.value && compare.has(detail.value.id));
 const stockText = computed(() => {
   if (!detail.value) return '—';
-  if (detail.value.stock_source === 'unknown') return '—';
+  const state = detail.value.stock_state;
+  if (state === 'unknown') return '免计数取用';
+  if (state === 'unavailable') return '—';
   const value = Number(detail.value.stock);
-  if (!Number.isFinite(value)) return '—';
-  return Number.isInteger(value) ? String(value) : value.toFixed(2);
-});
-const stockSourceText = computed(() => {
-  switch (detail.value?.stock_source) {
-    case 'parameter':
-      return '来自器件参数「现存数量」';
-    case 'lots':
-      return '来自 Part-DB 各库位合计';
-    case 'partdb_total':
-      return '来自 Part-DB 库存数量';
-    default:
-      return '库存信息未录入';
-  }
+  const amount = Number.isFinite(value) ? (Number.isInteger(value) ? String(value) : value.toFixed(2)) : '—';
+  return state === 'mixed' ? `已计数 ${amount} 个，另有免计数库存` : amount;
 });
 const extraLocationNotes = computed(() => {
   if (!detail.value) return [] as string[];
@@ -39,23 +85,101 @@ const extraLocationNotes = computed(() => {
   return detail.value.location_notes.filter((note) => !lotLocations.has(note));
 });
 
-async function load(): Promise<void> {
+watch(() => props.id, (id, _previous, onCleanup) => {
+  stockGeneration++;
+  deferredRecoveryResults = [];
+  let active = true;
+  let sequence = 0;
+  let timer: ReturnType<typeof setInterval> | undefined;
+  detail.value = null;
   loading.value = true;
   error.value = '';
-  const numericId = Number(props.id);
-  if (!Number.isFinite(numericId)) {
-    error.value = '无效的器件编号';
-    loading.value = false;
-    return;
+  stockRequestError.value = '';
+  stockRefreshing.value = false;
+  refreshAfterSuccess = false;
+  const numericId = Number(id);
+
+  async function refreshStock(force = false): Promise<void> {
+    if (!active || !detail.value || (document.hidden && !force)) return;
+    const generation = stockGeneration;
+    const request = ++sequence;
+    stockRefreshing.value = true;
+    try {
+      const stock = await api.getPartStock(numericId);
+      if (active && request === sequence && generation === stockGeneration) applyStock(stock);
+    } catch (err) {
+      if (active && request === sequence && generation === stockGeneration && detail.value) {
+        detail.value = { ...detail.value, stock_stale: true };
+        if (!stockRequestError.value.includes('操作已确认成功')) {
+          stockRequestError.value = err instanceof Error ? err.message : '库存读取失败';
+        }
+      }
+    } finally {
+      if (active && request === sequence && generation === stockGeneration) stockRefreshing.value = false;
+    }
   }
-  try {
-    detail.value = await api.getPart(numericId);
-  } catch (err) {
-    error.value = err instanceof Error ? err.message : '读取器件详情失败';
-    detail.value = null;
-  } finally {
-    loading.value = false;
+
+  function visible(): void {
+    if (document.hidden) {
+      sequence++;
+      stockRefreshing.value = false;
+      if (timer) clearInterval(timer);
+      timer = undefined;
+    } else {
+      refreshAfterSuccess = false;
+      void refreshStock();
+      if (!timer) timer = setInterval(() => void refreshStock(), 30_000);
+    }
   }
+
+  async function load(): Promise<void> {
+    if (!Number.isSafeInteger(numericId) || numericId < 0) {
+      error.value = '无效的器件编号';
+      loading.value = false;
+      return;
+    }
+    try {
+      const part = await api.getPart(numericId);
+      if (!active) return;
+      detail.value = part;
+      rememberStock(part);
+      const recovered = deferredRecoveryResults;
+      deferredRecoveryResults = [];
+      for (const result of recovered) recoveredResult(result);
+      document.addEventListener('visibilitychange', visible);
+      if (!document.hidden) {
+        void refreshStock();
+        timer = setInterval(() => void refreshStock(), 30_000);
+      }
+    } catch (err) {
+      if (active) error.value = err instanceof Error ? err.message : '读取器件详情失败';
+    } finally {
+      if (active) loading.value = false;
+    }
+  }
+
+  retryCurrentStock = () => void refreshStock(true);
+  onCleanup(() => {
+    active = false;
+    refreshAfterSuccess = false;
+    retryCurrentStock = () => {};
+    sequence++;
+    if (timer) clearInterval(timer);
+    document.removeEventListener('visibilitychange', visible);
+  });
+  void load();
+}, { immediate: true });
+
+function canStockAction(location: LocationStock): boolean {
+  return !!detail.value && detail.value.stock_write_enabled
+    && location.origin === 'lots' && location.record_id !== null
+    && location.stock_state === 'known' && !location.instock_unknown
+    && location.quantity_unit === 'piece';
+}
+
+function openStockAction(location: LocationStock): void {
+  if (!detail.value || location.record_id === null) return;
+  void router.push({ name: 'stock-action', params: { id: detail.value.id, recordId: location.record_id } });
 }
 
 function toggleCompare(): void {
@@ -64,7 +188,6 @@ function toggleCompare(): void {
   if (!result.ok) ElMessage.warning(result.reason || '对比列表已满');
 }
 
-watch(() => props.id, load, { immediate: true });
 </script>
 
 <template>
@@ -75,7 +198,7 @@ watch(() => props.id, load, { immediate: true });
   <div v-else-if="error || !detail" class="page-state page-state--error">
     <span class="eyebrow">NOT FOUND</span>
     <h1>没有找到这个器件</h1>
-    <p>{{ error || '该器件可能已被删除，或 Part-DB 暂不可用。' }}</p>
+    <p>{{ error || '暂时无法读取器件信息。' }}</p>
     <router-link to="/search" class="pill-link">返回器件查询</router-link>
   </div>
 
@@ -120,8 +243,10 @@ watch(() => props.id, load, { immediate: true });
       </div>
       <div class="detail-stock-card">
         <span class="stock-card__label">库存数量</span>
-        <strong class="stock-card__number" :class="{ 'stock-card__number--zero': detail.stock <= 0 }">{{ stockText }}</strong>
-        <span class="stock-card__hint">{{ stockSourceText }}</span>
+        <strong class="stock-card__number" :class="{ 'stock-card__number--zero': detail.stock_state === 'known' && detail.stock === 0 }">{{ stockText }}</strong>
+        <span class="stock-card__hint">
+          库存最后更新：{{ detail.stock_source_loaded_at ? new Date(detail.stock_source_loaded_at).toLocaleString('zh-CN') : '暂无记录' }}
+        </span>
       </div>
     </header>
 
@@ -168,15 +293,24 @@ watch(() => props.id, load, { immediate: true });
             <el-icon class="detail-card__icon"><Location /></el-icon>
           </div>
           <ul v-if="detail.stock_by_location.length" class="stock-location-list">
-            <li v-for="(location, index) in detail.stock_by_location" :key="index">
+            <li v-for="(location, index) in detail.stock_by_location" :key="location.record_id ?? `unidentified-${index}`">
               <span class="stock-location-name">{{ location.location }}</span>
               <span class="stock-location-amount">
-                {{ location.instock_unknown ? '数量未知' : (location.amount === null ? '—' : location.amount) }}
-                <small v-if="location.origin === 'note'">（备注）</small>
+                {{ location.stock_state === 'unknown' ? '免计数取用' : location.stock_state === 'missing' ? '数量缺失' : location.stock_state === 'invalid' ? '数量解析失败' : location.amount }}
+                <small v-if="location.origin === 'note'">（备注位置，非库存记录）</small>
+                <small v-else-if="location.record_id !== null">（记录 #{{ location.record_id }}）</small>
+                <small v-else>（未提供记录 ID）</small>
               </span>
+              <button
+                v-if="canStockAction(location) && location.record_id !== null"
+                type="button"
+                class="stock-action-link"
+                :disabled="recoveryPendingRecords.includes(location.record_id)"
+                @click="openStockAction(location)"
+              >取用/归还</button>
             </li>
           </ul>
-          <p v-else class="muted">位置信息未录入。</p>
+          <p v-else class="muted">未获取到库存记录。</p>
           <div v-if="extraLocationNotes.length" class="location-note">
             <span class="muted small">备注位置</span>
             <p v-for="note in extraLocationNotes" :key="note">{{ note }}</p>
@@ -218,3 +352,9 @@ watch(() => props.id, load, { immediate: true });
     </div>
   </div>
 </template>
+
+<style scoped>
+.stock-action-link { padding: 6px 14px; border: 1px solid var(--app-primary); border-radius: 8px; background: var(--app-primary); color: #fff; cursor: pointer; font-weight: 700; }
+.stock-action-link:hover { background: var(--app-primary-strong); }
+.stock-action-link:disabled { cursor: not-allowed; opacity: .5; }
+</style>

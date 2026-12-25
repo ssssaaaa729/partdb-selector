@@ -52,3 +52,10 @@ search.example.org {
 
 - 只读站所有状态都在容器内/内存缓存中；停止并删除本仓库的容器即可回到原状。
 - 不改动 Part-DB 数据库，也不修改 Part-DB 配置。反代子域配置由管理员按原流程回退。
+
+
+### 库存观察协调（Review 修复）
+
+同站多 worker 必须共享同主机的一份本地持久观察文件（`SELECTOR_STOCK_OBSERVATION_PATH`），并共享操作流水。默认从流水路径派生独立的 `.observations.sqlite3` 文件；未设流水则为项目 `runtime/stock-observations.sqlite3`。仅支持 `SELECTOR_STOCK_OBSERVATION_TOPOLOGY=single_host`。代码使用跨进程 SQLite 事务在源读取前排序、绑定数据库主机及源，并拒绝真实模式内存、相对／UNC路径和与流水共文件；错误不能回退为无协调的写入。不可在线删除该文件重置版本，不能为不同 worker 配不同本地路径。详情及搜索的权威 GET 必须指向同一 Part-DB 源；独立磁盘、多主机、最终一致上游读取副本不在支持范围。见 `stock-movements.md` 的完整限制。
+
+此处仅记录约束，未配置持久卷、未部署、未接触生产。真实 adapter 和环境能力证据依旧缺失，写入继续默认关闭。

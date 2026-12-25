@@ -49,10 +49,15 @@ class DatasheetLink(BaseModel):
 
 
 class LocationStock(BaseModel):
+    record_id: int | None = None
+    part_id: int
+    location_id: int | None = None
     location: str
     amount: float | None = None
     origin: Literal["lots", "note"] = "note"
+    stock_state: Literal["known", "unknown", "missing", "invalid"] = "unknown"
     instock_unknown: bool = False
+    quantity_unit: Literal["piece", "unsupported", "unverified"] = "unverified"
 
 
 class PartSummary(BaseModel):
@@ -63,8 +68,10 @@ class PartSummary(BaseModel):
     manufacturer: str | None = None
     category: CategoryRef | None = None
     footprint: FootprintRef | None = None
-    stock: float = 0
-    stock_source: Literal["parameter", "lots", "partdb_total", "unknown"] = "unknown"
+    stock: float | None = None
+    stock_source: Literal["lots", "partdb_total", "unknown"] = "unknown"
+    stock_state: Literal["known", "unknown", "mixed", "unavailable"] = "unavailable"
+    has_unknown_stock: bool = False
     locations: list[LocationStock] = Field(default_factory=list)
     core_parameters: list[ParameterView] = Field(default_factory=list)
     datasheet_links: list[DatasheetLink] = Field(default_factory=list)
@@ -72,7 +79,27 @@ class PartSummary(BaseModel):
     updated_at: str | None = None
 
 
-class PartDetail(PartSummary):
+class PartStock(BaseModel):
+    """One atomic stock observation, independent of the catalog cache."""
+
+    id: int
+    stock: float | None = None
+    stock_source: Literal["lots", "partdb_total", "unknown"] = "unknown"
+    stock_state: Literal["known", "unknown", "mixed", "unavailable"] = "unavailable"
+    has_unknown_stock: bool = False
+    locations: list[LocationStock] = Field(default_factory=list)
+    stock_by_location: list[LocationStock] = Field(default_factory=list)
+    location_notes: list[str] = Field(default_factory=list)
+    stock_source_loaded_at: str | None = None
+    stock_stale: bool = True
+    stock_revision: str = "0"
+    stock_error: str | None = None
+    stock_write_enabled: bool = False
+    stock_write_reason: str | None = "安全写入能力尚未验证，暂不开放数量提交"
+    pending_record_ids: list[int] = Field(default_factory=list)
+
+
+class PartDetail(PartSummary, PartStock):
     parameters: list[ParameterView] = Field(default_factory=list)
     stock_by_location: list[LocationStock] = Field(default_factory=list)
     location_notes: list[str] = Field(default_factory=list)
@@ -161,3 +188,35 @@ class MetaResponse(BaseModel):
     counts: CategoryCounts = Field(default_factory=CategoryCounts)
     partdb_public_url: str
     compare_limit: int = 4
+
+
+MAX_SAFE_INTEGER = 9_007_199_254_740_991
+
+
+class StockMovementCommand(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    operation_id: str = Field(pattern=r"^[A-Za-z0-9_-]{16,80}$")
+    record_id: int = Field(strict=True, gt=0, le=MAX_SAFE_INTEGER)
+    direction: Literal["take", "return"]
+    quantity: int = Field(strict=True, gt=0, le=MAX_SAFE_INTEGER)
+
+
+class StockMovementResult(BaseModel):
+    operation_id: str
+    part_id: int
+    record_id: int
+    direction: Literal["take", "return"]
+    quantity: int
+    status: Literal["succeeded", "rejected", "pending"]
+    code: str
+    message: str
+    created_at: str
+    updated_at: str
+    location: str | None = None
+    before_amount: int | None = None
+    after_amount: int | None = None
+    # A live target read for business rejection, not a reconstructed part total.
+    confirmed_amount: int | None = Field(default=None, strict=True, ge=0, le=MAX_SAFE_INTEGER)
+    target_observed_at: str | None = None
+    stock: PartStock | None = None

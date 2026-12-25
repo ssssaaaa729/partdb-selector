@@ -68,7 +68,7 @@ onMounted(load);
         <span class="eyebrow">LAB COMPONENT INDEX</span>
         <h1>找器件，从型号和参数开始</h1>
         <p class="hero__lead">
-          实验室元器件的只读查询与参数化选型入口。型号、参数、库存和存放位置，统一从 Part-DB 读取。
+          实验室元器件的库存查询、参数化选型与领用归还入口。型号、参数、库存和存放位置，统一从 Part-DB 读取。
         </p>
         <form class="hero-search" @submit.prevent="submitSearch">
           <el-input
@@ -159,7 +159,7 @@ onMounted(load);
         <dl class="fact-list">
           <div>
             <dt>库存数量</dt>
-            <dd>优先读取器件参数「现存数量」；未配置时使用 Part-DB 原生库存或库位合计。</dd>
+            <dd>读取 Part-DB 真实库存记录；数量未知时显示免计数取用，实物以现场为准。</dd>
           </div>
           <div>
             <dt>存储位置</dt>
@@ -171,7 +171,7 @@ onMounted(load);
           </div>
           <div>
             <dt>数据更新</dt>
-            <dd>服务端默认缓存 60 秒；Part-DB 暂时不可用时显示上次读取结果。</dd>
+            <dd>库存页面显示最后更新时间；取用和归还完成后会立即刷新。</dd>
           </div>
         </dl>
       </div>

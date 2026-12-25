@@ -6,7 +6,7 @@ import logging
 import secrets
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI, Query, Request
+from fastapi import FastAPI, Path as ApiPath, Query, Request
 from fastapi.responses import JSONResponse
 
 from .config import Settings
@@ -17,9 +17,13 @@ from .models import (
     FootprintRef,
     MetaResponse,
     PartDetail,
+    PartStock,
     SearchRequest,
     SearchResponse,
+    StockMovementCommand,
+    StockMovementResult,
 )
+from .movements import SafeStockWriter, StockMovementService, normalized_origin
 from .partdb import PartDBClient
 from .service import CatalogService
 
@@ -49,7 +53,7 @@ def _credentials_valid(header: str, expected_user: str, expected_password: str) 
     return username_ok and password_ok
 
 
-def create_app(settings: Settings | None = None) -> FastAPI:
+def create_app(settings: Settings | None = None, *, stock_writer: SafeStockWriter | None = None) -> FastAPI:
     settings = settings or Settings()
     logging.basicConfig(level=getattr(logging, settings.log_level.upper(), logging.INFO))
     logging.getLogger("httpx").setLevel(logging.WARNING)
@@ -67,8 +71,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 timeout_seconds=settings.request_timeout_seconds,
                 max_retries=settings.request_retries,
             )
-        app.state.service = CatalogService(settings, client)
-        app.state.service.start()
+        service = CatalogService(settings, client)
+        app.state.service = service
+        # The HTTP adapter is installed only by explicit server composition:
+        # create_app(settings, stock_writer=verified_writer). No env flag constructs it.
+        app.state.stock_movements = StockMovementService(settings, service, stock_writer)
+        service.start()
         logger.info(
             "PartDB Selector ready (demo=%s, auth_mode=%s, docs=%s)",
             settings.demo_mode,
@@ -78,7 +86,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         try:
             yield
         finally:
-            await app.state.service.aclose()
+            await service.aclose()
 
     app = FastAPI(
         title=settings.site_name,
@@ -157,9 +165,61 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def search_parts(request: Request, payload: SearchRequest) -> SearchResponse:
         return await request.app.state.service.search(payload)
 
+    @app.get("/api/parts/{part_id}/stock", response_model=PartStock)
+    async def get_part_stock(request: Request, part_id: int) -> PartStock:
+        stock = await request.app.state.service.part_stock(part_id)
+        return await request.app.state.stock_movements.decorate(stock)
+
     @app.get("/api/parts/{part_id}", response_model=PartDetail)
     async def get_part(request: Request, part_id: int) -> PartDetail:
-        return await request.app.state.service.part_detail(part_id)
+        detail = await request.app.state.service.part_detail(part_id)
+        return await request.app.state.stock_movements.decorate(detail)
+
+    @app.get("/api/parts/{part_id}/stock-operations", response_model=list[StockMovementResult])
+    async def pending_stock_operations(
+        request: Request, part_id: int = ApiPath(ge=1, le=9_007_199_254_740_991),
+    ):
+        # Discovery is site-scoped (no personal accounts), never a write or lookup.
+        results = request.app.state.stock_movements.pending_operations(part_id)
+        return JSONResponse(content=[item.model_dump(mode="json") for item in results],
+                            headers={"Cache-Control": "no-store"})
+
+    @app.get("/api/stock-history")
+    async def stock_history(
+        request: Request,
+        limit: int = Query(default=200, ge=1, le=200),
+    ):
+        results = request.app.state.stock_movements.history(limit)
+        payload = []
+        for result in results:
+            item = result.model_dump(mode="json")
+            item["part_name"] = request.app.state.service.part_name(result.part_id)
+            payload.append(item)
+        return JSONResponse(content=payload, headers={"Cache-Control": "no-store"})
+
+    @app.get("/api/stock-operations/{operation_id}", response_model=StockMovementResult)
+    async def get_stock_operation(
+        request: Request, operation_id: str = ApiPath(pattern=r"^[A-Za-z0-9_-]{16,80}$"),
+    ):
+        result = await request.app.state.stock_movements.reconcile(operation_id)
+        return JSONResponse(content=result.model_dump(mode="json"),
+                            headers={"Cache-Control": "no-store"})
+
+    @app.post("/api/parts/{part_id}/stock-movements", response_model=StockMovementResult)
+    async def submit_stock_movement(request: Request, part_id: int, payload: StockMovementCommand):
+        # Basic auth is ambient in browsers; require an exact explicit origin plus
+        # a non-simple command header. Never trust arbitrary forwarded host/proto.
+        expected = normalized_origin(settings.stock_public_origin or str(request.base_url))
+        supplied = normalized_origin(request.headers.get("origin", ""))
+        if (not expected or not supplied or supplied != expected
+                or request.headers.get("x-selector-stock-command") != "1"
+                or request.headers.get("sec-fetch-site", "same-origin") not in {"same-origin", "none"}):
+            raise UpstreamError("stock_origin_denied", "数量提交必须来自本站确认页面", 403)
+        if part_id < 1 or part_id > 9_007_199_254_740_991:
+            raise UpstreamError("invalid_part_id", "器件编号无效", 422)
+        result = await request.app.state.stock_movements.submit(part_id, payload)
+        return JSONResponse(status_code=202 if result.status == "pending" else 200,
+                            content=result.model_dump(mode="json"))
 
     return app
 

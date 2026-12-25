@@ -1532,6 +1532,7 @@ a {
 
 .stock-location-list li {
   display: flex;
+  flex-wrap: wrap;
   align-items: baseline;
   justify-content: space-between;
   gap: 12px;
@@ -2042,4 +2043,18 @@ a {
   .stock-card__number {
     font-size: 38px;
   }
+}
+
+.stock-success-notification {
+  border-left-color: #2e9b62;
+}
+
+.stock-success-message {
+  line-height: 1.65;
+}
+
+.stock-success-message__hint {
+  margin-top: 4px;
+  color: #6b7d8a;
+  font-size: 12px;
 }

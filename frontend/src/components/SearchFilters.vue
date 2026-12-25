@@ -80,8 +80,8 @@ function onFootprintChange(value: number | string | null | undefined): void {
     <section class="filter-section">
       <div class="switch-row">
         <div>
-          <h3>只看有库存</h3>
-          <p class="muted small">库存数量大于 0</p>
+          <h3>只看有数量库存／免计数库存</h3>
+          <p class="muted small">保留已知数量大于 0 或有免计数记录的器件</p>
         </div>
         <el-switch
           :model-value="inStockOnly"

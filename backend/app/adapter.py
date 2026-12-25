@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import math
 import re
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -56,9 +57,13 @@ class ParameterValue:
 
 @dataclass
 class LocationValue:
+    record_id: int | None
+    part_id: int
+    location_id: int | None
     location: str
     amount: float | None
     origin: str
+    stock_state: str
     instock_unknown: bool = False
 
 
@@ -76,8 +81,10 @@ class PartRecord:
     footprint_name: str | None
     footprint_path: str | None
     parameters: list[ParameterValue]
-    stock: float
+    stock: float | None
     stock_source: str
+    stock_state: str
+    has_unknown_stock: bool
     locations: list[LocationValue]
     stock_by_location: list[LocationValue]
     location_notes: list[str]
@@ -153,6 +160,17 @@ def _num(value: Any) -> float | None:
     except ValueError:
         match = re.search(r"[-+]?\d+(?:\.\d+)?", text)
         return float(match.group(0)) if match else None
+
+
+def _stock_amount(value: Any) -> float | None:
+    """Parse balances strictly; electrical parameter parsing stays permissive."""
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        amount = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return amount if math.isfinite(amount) and amount >= 0 else None
 
 
 def _parse_text_number(value: Any) -> float | None:
@@ -366,54 +384,67 @@ def _build_part(
     parameters.sort(key=lambda p: (order.get(p.name, 10_000), p.name.casefold(), p.id or 0))
 
     lot_locations: list[LocationValue] = []
-    lot_groups: dict[str, LocationValue] = {}
-    for lot in raw.get("partLots") or []:
+    raw_lots = raw.get("partLots")
+    lots_available = isinstance(raw_lots, list)
+    malformed_lots = False
+    for lot in raw_lots if lots_available else []:
         if not isinstance(lot, dict):
+            malformed_lots = True
             continue
-        location_obj = lot.get("storage_location")
-        loc_id, loc_name, loc_path = _ref_info(location_obj, storage_nodes)
-        location = loc_path or loc_name or ("未指定库位")
-        unknown = bool(lot.get("instock_unknown"))
-        amount = None if unknown else _num(lot.get("amount"))
-        if location in lot_groups:
-            current = lot_groups[location]
-            current.instock_unknown = current.instock_unknown or unknown
-            if amount is not None:
-                current.amount = (current.amount or 0) + amount
+        loc_id, loc_name, loc_path = _ref_info(lot.get("storage_location"), storage_nodes)
+        unknown = lot.get("instock_unknown") is True
+        amount = None if unknown else _stock_amount(lot.get("amount"))
+        if unknown:
+            state = "unknown"
+        elif lot.get("instock_unknown", False) is not False:
+            state, amount = "invalid", None
+        elif lot.get("amount") is None:
+            state = "missing"
         else:
-            lot_groups[location] = LocationValue(
-                location=location, amount=amount, origin="lots", instock_unknown=unknown
-            )
-    lot_locations = list(lot_groups.values())
+            state = "known" if amount is not None else "invalid"
+        lot_locations.append(LocationValue(
+            record_id=_iri_id(lot.get("id")) or _iri_id(lot.get("@id")),
+            part_id=part_id,
+            location_id=loc_id,
+            location=loc_path or loc_name or "未指定库位",
+            amount=amount,
+            origin="lots",
+            stock_state=state,
+            instock_unknown=unknown,
+        ))
 
-    stock_param = next(
-        (p for p in parameters if is_stock_parameter(p.name, p.symbol, rules)),
-        None,
-    )
-    lot_sum = sum((item.amount or 0) for item in lot_locations) if lot_locations else None
-    total_instock = _num(raw.get("total_instock"))
-    if stock_param is not None and stock_param.numeric is not None:
-        stock, stock_source = float(stock_param.numeric), "parameter"
-    elif lot_locations:
-        stock = float(total_instock if total_instock is not None else (lot_sum or 0))
+    valid_amounts = [item.amount for item in lot_locations if item.stock_state == "known"]
+    has_unknown_stock = any(item.stock_state == "unknown" for item in lot_locations)
+    unavailable = malformed_lots or any(item.stock_state in {"missing", "invalid"} for item in lot_locations)
+    total_instock = _stock_amount(raw.get("total_instock"))
+    if lot_locations or malformed_lots:
         stock_source = "lots"
-    elif total_instock is not None:
-        stock, stock_source = float(total_instock), "partdb_total"
+        if unavailable:
+            stock, stock_state = None, "unavailable"
+        elif has_unknown_stock:
+            stock = float(sum(valid_amounts)) if valid_amounts else None
+            stock_state = "mixed" if valid_amounts else "unknown"
+        else:
+            stock, stock_state = float(sum(valid_amounts)), "known"
+    elif lots_available and total_instock is not None:
+        stock, stock_source, stock_state = total_instock, "partdb_total", "known"
     else:
-        stock, stock_source = 0.0, "unknown"
+        stock, stock_source, stock_state = None, "unknown", "unavailable"
 
     locations: list[LocationValue] = [LocationValue(**vars(item)) for item in lot_locations]
     for note in location_notes:
         if not any(item.location == note for item in locations):
             locations.append(
                 LocationValue(
+                    record_id=None,
+                    part_id=part_id,
+                    location_id=None,
                     location=note,
-                    amount=None if lot_locations else stock,
+                    amount=None,
                     origin="note",
+                    stock_state="missing",
                 )
             )
-    if not locations and stock_source != "unknown":
-        locations = [LocationValue(location="位置未录入", amount=stock, origin="note")]
 
     return PartRecord(
         id=part_id,
@@ -430,6 +461,8 @@ def _build_part(
         parameters=parameters,
         stock=stock,
         stock_source=stock_source,
+        stock_state=stock_state,
+        has_unknown_stock=has_unknown_stock,
         locations=locations,
         stock_by_location=lot_locations,
         location_notes=location_notes,

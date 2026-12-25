@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue';
-import { useRoute, useRouter } from 'vue-router';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router';
 import { ElMessage } from 'element-plus';
 import { Search } from '@element-plus/icons-vue';
 import AppLoading from '../components/AppLoading.vue';
@@ -9,24 +9,15 @@ import SearchFilters from '../components/SearchFilters.vue';
 import { api } from '../api';
 import { loadMeta, metaState } from '../stores/meta';
 import { useCompare } from '../stores/compare';
-import type {
-  CategoryNode,
-  FilterCriterion,
-  FilterDrafts,
-  FilterSpec,
-  FootprintRef,
-  PartSummary,
-  SearchRequest,
-  SearchResponse,
-} from '../types';
+import { cachedSearch, readSearchQuery, saveSearch, searchKey, searchQuery } from '../stores/search';
+import type { SearchState, SortKey } from '../stores/search';
+import { acknowledgeParts, partsToRefresh, rememberStock, retainConfirmedStock, stockEpoch } from '../stores/stockSync';
+import type { CategoryNode, FilterCriterion, FilterDrafts, FilterSpec, FootprintRef,
+  PartSummary, SearchRequest, SearchResponse } from '../types';
 
-type SortKey = 'name' | 'stock_desc' | 'stock_asc' | 'updated_desc';
-
-const PAGE_SIZE = 12;
 const router = useRouter();
 const route = useRoute();
 const compare = useCompare();
-
 const categories = ref<CategoryNode[]>([]);
 const footprints = ref<FootprintRef[]>([]);
 const selectedCategoryId = ref<number | null>(null);
@@ -35,10 +26,10 @@ const inStockOnly = ref(false);
 const filterSpecs = ref<FilterSpec[]>([]);
 const drafts = ref<FilterDrafts>({});
 const filtersLoading = ref(false);
-
 const searchInput = ref('');
 const sort = ref<SortKey>('name');
 const page = ref(1);
+const pageSize = ref(12);
 const total = ref(0);
 const items = ref<PartSummary[]>([]);
 const lastResponse = ref<SearchResponse | null>(null);
@@ -47,58 +38,54 @@ const error = ref('');
 const initError = ref('');
 const initializing = ref(true);
 const drawerOpen = ref(false);
+let active = true;
+let requestSequence = 0;
+let filterSequence = 0;
+let navigationSequence = 0;
+let resultKey = '';
+let syncedQueryKey = '';
+let metadataReady = false;
+let loadedFilterCategory: number | null | undefined;
 
 const noInventory = computed(() => {
   const meta = metaState.data;
   return !!meta && !meta.demo_mode && meta.counts.parts === 0;
 });
-
-function firstQuery(value: unknown): string {
-  if (typeof value === 'string') return value;
-  if (Array.isArray(value) && typeof value[0] === 'string') return value[0];
-  return '';
+function state(): SearchState {
+  return { q: searchInput.value, category: selectedCategoryId.value, footprint: selectedFootprintId.value,
+    stock: inStockOnly.value, drafts: drafts.value, sort: sort.value, page: page.value, pageSize: pageSize.value };
 }
-
 function errorMessage(err: unknown): string {
   return err instanceof Error ? err.message : '请求失败，请稍后重试';
 }
-
-function categoryExists(categoryId: number): boolean {
-  for (const root of categories.value) {
-    if (root.id === categoryId) return true;
-    for (const child of root.children) if (child.id === categoryId) return true;
-  }
-  return false;
+function categoryExists(id: number): boolean {
+  const contains = (nodes: CategoryNode[]): boolean => nodes.some((node) => node.id === id || contains(node.children));
+  return contains(categories.value);
 }
-
-function loadFilterValues(): void {
-  drafts.value = {};
-}
-
-async function loadFilters(): Promise<void> {
-  if (selectedCategoryId.value === null) {
-    filterSpecs.value = [];
-    loadFilterValues();
-    return;
-  }
+function loadFilterValues(): void { drafts.value = {}; }
+async function loadFilters(): Promise<boolean> {
+  const sequence = ++filterSequence;
+  const category = selectedCategoryId.value;
+  filterSpecs.value = [];
+  if (category === null) { filtersLoading.value = false; loadedFilterCategory = null; return true; }
   filtersLoading.value = true;
   try {
-    const response = await api.getFilters(selectedCategoryId.value);
+    const response = await api.getFilters(category);
+    if (!active || sequence !== filterSequence) return false;
     filterSpecs.value = response.parameters;
-    loadFilterValues();
+    loadedFilterCategory = category;
+    return true;
   } catch (err) {
-    filterSpecs.value = [];
-    loadFilterValues();
+    if (!active || sequence !== filterSequence) return false;
     throw err;
   } finally {
-    filtersLoading.value = false;
+    if (active && sequence === filterSequence) filtersLoading.value = false;
   }
 }
-
-function buildCriteria(): FilterCriterion[] {
+function buildCriteria(values = drafts.value): FilterCriterion[] {
   const result: FilterCriterion[] = [];
   for (const spec of filterSpecs.value) {
-    const draft = drafts.value[spec.name];
+    const draft = values[spec.name];
     if (!draft) continue;
     if (spec.type === 'range') {
       const criterion: FilterCriterion = { name: spec.name };
@@ -107,162 +94,202 @@ function buildCriteria(): FilterCriterion[] {
       if (criterion.min !== undefined || criterion.max !== undefined) result.push(criterion);
     } else if (spec.type === 'enum') {
       if (draft.values?.length) result.push({ name: spec.name, values: draft.values });
-    } else if (draft.text?.trim()) {
-      result.push({ name: spec.name, text: draft.text.trim() });
-    }
+    } else if (draft.text?.trim()) result.push({ name: spec.name, text: draft.text.trim() });
   }
   return result;
 }
-
-function syncQuery(): void {
-  const query: Record<string, string> = {};
-  if (searchInput.value.trim()) query.q = searchInput.value.trim();
-  if (selectedCategoryId.value !== null) query.category = String(selectedCategoryId.value);
-  if (selectedFootprintId.value !== null) query.footprint = String(selectedFootprintId.value);
-  if (inStockOnly.value) query.stock = '1';
-  router.replace({ path: '/search', query }).catch(() => undefined);
+function syncQuery(value = state()): void {
+  syncedQueryKey = searchKey(value);
+  void router.replace({ path: '/search', query: searchQuery(value) }).catch(() => undefined);
 }
-
+function saveCurrent(top = window.scrollY): void {
+  if (lastResponse.value && resultKey) saveSearch(resultKey, { ...lastResponse.value,
+    items: retainConfirmedStock(items.value) }, top);
+}
 async function runSearch(resetPage = false): Promise<void> {
   if (resetPage) page.value = 1;
+  const request = ++requestSequence;
+  const current = () => active && request === requestSequence;
+  const requested = state();
+  syncQuery(requested);
   loading.value = true;
   error.value = '';
+  // Keep cards visible, including detail's confirmed balance, while revalidating.
+  items.value = retainConfirmedStock(items.value);
+  const refreshIds = partsToRefresh();
+  let stockFailed = false;
   try {
+    if ((filtersLoading.value || loadedFilterCategory !== requested.category) && !await loadFilters()) return;
+    if (!current()) return;
     const body: SearchRequest = {
-      q: searchInput.value.trim(),
-      category_id: selectedCategoryId.value,
-      footprint_id: selectedFootprintId.value,
-      in_stock_only: inStockOnly.value,
-      filters: buildCriteria(),
-      page: page.value,
-      page_size: PAGE_SIZE,
-      sort: sort.value,
+      q: requested.q.trim(), category_id: requested.category, footprint_id: requested.footprint,
+      in_stock_only: requested.stock, filters: buildCriteria(requested.drafts), page: requested.page,
+      page_size: requested.pageSize, sort: requested.sort,
     };
+    await Promise.all(refreshIds.map(async (id) => {
+      try {
+        const stock = await api.getPartStock(id);
+        rememberStock(stock);
+        if (stock.stock_stale) stockFailed = true;
+      } catch { stockFailed = true; }
+    }));
+    if (!current()) return;
+    const epoch = stockEpoch();
     const response = await api.searchParts(body);
-    const maxPage = Math.max(1, Math.ceil(response.total / PAGE_SIZE));
-    if (page.value > maxPage) {
-      page.value = maxPage;
-      await runSearch(false);
-      return;
-    }
-    items.value = response.items;
+    if (!current()) return;
+    // A confirmed detail observation arriving after this query invalidates it.
+    if (epoch !== stockEpoch()) { void runSearch(false); return; }
+    page.value = response.page;
+    pageSize.value = response.page_size;
+    const stale = response.stale || stockFailed;
+    items.value = stale ? retainConfirmedStock(response.items) : response.items;
     total.value = response.total;
-    lastResponse.value = response;
+    lastResponse.value = { ...response, items: items.value, stale };
+    const completed = { ...requested, page: response.page, pageSize: response.page_size };
+    resultKey = searchKey(completed);
+    if (!stale) acknowledgeParts(refreshIds);
+    syncQuery(completed);
+    saveCurrent();
   } catch (err) {
+    if (!current()) return;
     error.value = errorMessage(err);
-    items.value = [];
-    total.value = 0;
-    lastResponse.value = null;
+    // Never replace a failed read with zero/empty results, or reclassify a write.
+    items.value = retainConfirmedStock(items.value);
+    if (lastResponse.value) lastResponse.value = { ...lastResponse.value, items: items.value, stale: true };
   } finally {
-    loading.value = false;
+    if (current()) loading.value = false;
   }
 }
-
+async function restoreRoute(restoreScroll = false): Promise<void> {
+  const navigation = ++navigationSequence;
+  requestSequence++;
+  const initial = readSearchQuery(route.query);
+  searchInput.value = initial.q;
+  selectedCategoryId.value = initial.category !== null && categoryExists(initial.category) ? initial.category : null;
+  selectedFootprintId.value = initial.footprint;
+  inStockOnly.value = initial.stock;
+  sort.value = initial.sort;
+  page.value = initial.page;
+  pageSize.value = initial.pageSize;
+  drafts.value = initial.drafts;
+  const key = searchKey(state());
+  const cached = cachedSearch(key);
+  if (cached) {
+    resultKey = key;
+    items.value = retainConfirmedStock(cached.response.items);
+    total.value = cached.response.total;
+    lastResponse.value = { ...cached.response, items: items.value, stale: true };
+  }
+  try {
+    if (!await loadFilters() || !active || navigation !== navigationSequence) return;
+    await runSearch(false);
+  } catch (err) {
+    if (active && navigation === navigationSequence) error.value = errorMessage(err);
+  }
+  if (!active || navigation !== navigationSequence) return;
+  // Wait for both v-if initialization and refreshed pagination/cards to render.
+  initializing.value = false;
+  await nextTick();
+  await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+  if (active && navigation === navigationSequence) {
+    window.scrollTo({ top: restoreScroll ? cached?.scrollTop || 0 : 0 });
+  }
+}
 async function loadInitial(): Promise<void> {
   initializing.value = true;
   initError.value = '';
+  // Metadata can fail too: retain the previous result before making any requests.
+  const initial = readSearchQuery(route.query);
+  const cached = cachedSearch(searchKey(initial));
+  if (cached) {
+    searchInput.value = initial.q;
+    selectedCategoryId.value = initial.category;
+    selectedFootprintId.value = initial.footprint;
+    inStockOnly.value = initial.stock;
+    drafts.value = initial.drafts;
+    sort.value = initial.sort;
+    page.value = initial.page;
+    pageSize.value = initial.pageSize;
+    resultKey = searchKey(initial);
+    items.value = retainConfirmedStock(cached.response.items);
+    total.value = cached.response.total;
+    lastResponse.value = { ...cached.response, items: items.value, stale: true };
+  }
   try {
     const [categoryData, footprintData] = await Promise.all([
-      api.getCategories(),
-      api.getFootprints(),
-      loadMeta().catch(() => null),
+      api.getCategories(), api.getFootprints(), loadMeta().catch(() => null),
     ]);
+    if (!active) return;
     categories.value = categoryData;
     footprints.value = footprintData;
-
-    const initialQuery = firstQuery(route.query.q);
-    if (initialQuery) searchInput.value = initialQuery;
-    const initialCategory = Number(firstQuery(route.query.category));
-    if (Number.isFinite(initialCategory) && initialCategory > 0 && categoryExists(initialCategory)) {
-      selectedCategoryId.value = initialCategory;
-    }
-    const initialFootprint = Number(firstQuery(route.query.footprint));
-    if (Number.isFinite(initialFootprint) && initialFootprint > 0) {
-      selectedFootprintId.value = initialFootprint;
-    }
-    inStockOnly.value = firstQuery(route.query.stock) === '1';
-
-    if (selectedCategoryId.value !== null) await loadFilters();
-    await runSearch(true);
+    metadataReady = true;
+    await restoreRoute(true);
   } catch (err) {
-    initError.value = errorMessage(err);
+    if (active) {
+      if (lastResponse.value) error.value = errorMessage(err);
+      else initError.value = errorMessage(err);
+    }
   } finally {
-    initializing.value = false;
+    if (active) {
+      initializing.value = false;
+      if (error.value && cached) {
+        await nextTick();
+        if (active) window.scrollTo({ top: cached.scrollTop });
+      }
+    }
   }
 }
-
 async function handleCategoryChange(categoryId: number | null): Promise<void> {
+  navigationSequence++;
+  requestSequence++;
   selectedCategoryId.value = categoryId;
   loadFilterValues();
   try {
-    await loadFilters();
-  } catch (err) {
-    error.value = errorMessage(err);
-    items.value = [];
-    total.value = 0;
-    return;
-  }
-  page.value = 1;
-  syncQuery();
-  await runSearch(true);
+    if (!await loadFilters()) return;
+    await runSearch(true);
+  } catch (err) { error.value = errorMessage(err); loading.value = false; }
 }
-
-function handleFootprintChange(footprintId: number | null): void {
-  selectedFootprintId.value = footprintId;
-  page.value = 1;
-  syncQuery();
+function handleFootprintChange(value: number | null): void {
+  selectedFootprintId.value = value;
   void runSearch(true);
 }
-
-function handleStockChange(value: boolean): void {
-  inStockOnly.value = value;
-  page.value = 1;
-  syncQuery();
-  void runSearch(true);
-}
-
-function handleDraftsChange(value: FilterDrafts): void {
-  drafts.value = value;
-}
-
-function submitSearch(): void {
-  syncQuery();
-  void runSearch(true);
-}
-
-function applyFilters(): void {
-  drawerOpen.value = false;
-  syncQuery();
-  void runSearch(true);
-}
-
+function handleStockChange(value: boolean): void { inStockOnly.value = value; void runSearch(true); }
+function handleDraftsChange(value: FilterDrafts): void { drafts.value = value; }
+function submitSearch(): void { void runSearch(true); }
+function applyFilters(): void { drawerOpen.value = false; void runSearch(true); }
 function resetFilters(): void {
+  navigationSequence++;
+  filterSequence++;
   selectedCategoryId.value = null;
   selectedFootprintId.value = null;
   inStockOnly.value = false;
   filterSpecs.value = [];
+  filtersLoading.value = false;
+  loadedFilterCategory = null;
   loadFilterValues();
-  page.value = 1;
-  syncQuery();
   void runSearch(true);
 }
-
-function handleSortChange(value: SortKey): void {
-  sort.value = value;
-  page.value = 1;
-  void runSearch(true);
-}
-
-function handlePageChange(nextPage: number): void {
-  page.value = nextPage;
+function handleSortChange(value: SortKey): void { sort.value = value; void runSearch(true); }
+function handlePageChange(value: number): void {
+  page.value = value;
   void runSearch(false);
   window.scrollTo({ top: 0, behavior: 'smooth' });
 }
-
-function showLoginHint(): void {
-  ElMessage.info('如果浏览器没有弹出登录框，请刷新页面后再试。');
+function handlePageSizeChange(value: number): void { pageSize.value = value; void runSearch(true); }
+function retrySearch(): void {
+  if (!metadataReady) void loadInitial();
+  else void runSearch(false);
 }
-
+function showLoginHint(): void { ElMessage.info('如果浏览器没有弹出登录框，请刷新页面后再试。'); }
+watch(() => route.query, () => {
+  const key = searchKey(readSearchQuery(route.query));
+  if (metadataReady && route.name === 'search' && key !== syncedQueryKey && key !== searchKey(state())) {
+    saveCurrent();
+    void restoreRoute(false);
+  }
+});
+onBeforeRouteLeave(() => { saveCurrent(); requestSequence++; filterSequence++; navigationSequence++; });
+onBeforeUnmount(() => { active = false; requestSequence++; filterSequence++; navigationSequence++; });
 onMounted(loadInitial);
 </script>
 
@@ -330,28 +357,29 @@ onMounted(loadInitial);
         <div class="results-toolbar">
           <span class="muted">共 <strong>{{ total }}</strong> 个结果</span>
           <div class="results-toolbar__right">
-            <span class="muted small">排序</span>
+            <span class="muted small" title="混合库存按已计数部分排序">排序（已计数部分优先）</span>
             <el-select v-model="sort" size="small" class="sort-select" @change="handleSortChange">
               <el-option label="名称" value="name" />
-              <el-option label="库存从高到低" value="stock_desc" />
-              <el-option label="库存从低到高" value="stock_asc" />
+              <el-option label="库存从高到低（免计数靠后）" value="stock_desc" />
+              <el-option label="库存从低到高（免计数靠后）" value="stock_asc" />
               <el-option label="最近更新" value="updated_desc" />
             </el-select>
           </div>
         </div>
 
-        <div v-if="lastResponse?.stale" class="inline-banner inline-banner--warn">
-          Part-DB 暂时不可用，当前显示的是上次读取的缓存结果。
+        <div v-if="lastResponse?.stale || (error && lastResponse)" class="inline-banner" role="status">
+          库存最后更新：{{ lastResponse?.source_loaded_at ? new Date(lastResponse.source_loaded_at).toLocaleString('zh-CN') : '暂无记录' }}
         </div>
+        <p v-if="loading && lastResponse" class="muted" role="status">正在同步库存与搜索结果…</p>
 
-        <div v-if="loading" class="results-state">
+        <div v-if="loading && !lastResponse" class="results-state">
           <AppLoading compact label="正在从 Part-DB 读取器件…" />
         </div>
 
-        <div v-else-if="error" class="results-state results-state--error">
+        <div v-else-if="error && !lastResponse" class="results-state results-state--error">
           <h3>这次查询没有完成</h3>
           <p>{{ error }}</p>
-          <el-button type="primary" plain @click="runSearch(false)">重试</el-button>
+          <el-button type="primary" plain @click="retrySearch">重试</el-button>
         </div>
 
         <div v-else-if="!items.length" class="results-state empty-state">
@@ -375,14 +403,16 @@ onMounted(loadInitial);
           <div class="part-list">
             <PartCard v-for="part in items" :key="part.id" :part="part" />
           </div>
-          <div v-if="total > PAGE_SIZE" class="pagination-row">
+          <div v-if="total > 0" class="pagination-row">
             <el-pagination
               background
-              layout="prev, pager, next"
+              layout="sizes, prev, pager, next"
+              :page-sizes="[12, 24, 48]"
               :total="total"
-              :page-size="PAGE_SIZE"
+              :page-size="pageSize"
               :current-page="page"
               @current-change="handlePageChange"
+              @size-change="handlePageSizeChange"
             />
           </div>
         </template>
