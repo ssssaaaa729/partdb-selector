@@ -108,7 +108,7 @@ class StockContractCliTests(unittest.TestCase):
         self.assertEqual(report["write_gate"], "blocked")
         self.assertFalse(report["live_verification_performed"])
         self.assertEqual(report["archive_sha256"],
-                         "5036153c4e44c4eb4db6d309428a092e81bb41268f2d72103461e50257c60498")
+                         "cc3462c9410e9cbe68b348415ae37fde736aa110165a04e95b3dfab44aa8f0e1")
         self.assertEqual(report["lot_item_methods"], ["delete", "get", "patch"])
         self.assertEqual(report["lot_read_fields"],
                          ["id", "amount", "instock_unknown", "storage_location"])

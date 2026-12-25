@@ -191,4 +191,9 @@ export interface StockMovementResult extends StockMovementCommand {
   stock: PartStock | null;
   confirmed_amount?: number | null;
   target_observed_at?: string | null;
+  part_name?: string | null;
+}
+
+export interface StockHistoryItem extends StockMovementResult {
+  part_name: string | null;
 }

@@ -152,7 +152,7 @@ watch(itemIds, loadDetails, { immediate: true });
             <tr class="compare-row compare-row--basic">
               <th>库存</th>
               <td v-for="detail in details" :key="detail.id">
-                <strong>{{ detail.stock_state === 'unknown' ? '免计数取用' : detail.stock_state === 'unavailable' ? '库存不可确认' : detail.stock_state === 'mixed' ? `已计数 ${detail.stock} 个，另有免计数库存` : detail.stock }}</strong>
+                <strong>{{ detail.stock_state === 'unknown' ? '免计数取用' : detail.stock_state === 'unavailable' ? '—' : detail.stock_state === 'mixed' ? `已计数 ${detail.stock} 个，另有免计数库存` : detail.stock }}</strong>
                 <small class="muted"> {{ detail.has_unknown_stock ? '实物以现场为准' : detail.stock_source === 'lots' ? 'Part-DB 库存记录' : detail.stock_source === 'partdb_total' ? 'Part-DB 总库存' : '' }}</small>
               </td>
             </tr>

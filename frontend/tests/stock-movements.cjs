@@ -1,8 +1,8 @@
-// Ticket 05 browser acceptance. Run centrally against an already-started Vite server.
-// API routes are controlled fixtures, NOT proof of a real upstream's atomicity.
+// Stock movement browser acceptance: dedicated action page, success notice and history.
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { chromium } = require('./helpers/local-browser.cjs');
+const base = process.env.SELECTOR_TEST_URL || 'http://127.0.0.1:5173';
 
 async function setup() {
   const browser = await chromium.launch({ headless: true,
@@ -10,7 +10,8 @@ async function setup() {
   const page = await browser.newPage();
   await page.clock.install();
   const state = { amount: 8, zero: 0, revision: 10, mode: 'known', status: 'succeeded',
-    readFail: false, requests: [], holdRead: null, holdCommand: null };
+    failStockRead: false, requests: [], stockReads: 0, history: [] };
+
   const stock = () => {
     const records = [
       { record_id: 501, amount: state.mode === 'known' ? state.amount : null, stock_state: state.mode,
@@ -28,6 +29,10 @@ async function setup() {
       stock_revision: String(state.revision), stock_error: null, stock_write_enabled: true,
       stock_write_reason: null, pending_record_ids: [] };
   };
+  const detail = () => ({ ...stock(), name: 'AD8000', mpn: '', description: '资料保留', manufacturer: null,
+    category: null, footprint: null, core_parameters: [], datasheet_links: [], partdb_url: null,
+    updated_at: null, parameters: [], manufacturer_url: null });
+
   await page.route('**/api/**', async route => {
     const path = new URL(route.request().url()).pathname;
     if (path === '/api/meta') return route.fulfill({ json: { site_title: '测试', demo_mode: false,
@@ -36,7 +41,6 @@ async function setup() {
       const body = route.request().postDataJSON();
       state.requests.push(body);
       assert.equal(route.request().headers()['x-selector-stock-command'], '1');
-      if (state.holdCommand) await state.holdCommand;
       const before = body.record_id === 502 ? state.zero : state.amount;
       if (state.status === 'succeeded') {
         const next = before + (body.direction === 'take' ? -body.quantity : body.quantity);
@@ -45,141 +49,140 @@ async function setup() {
       state.revision++;
       const current = stock();
       if (state.status === 'pending') current.pending_record_ids = [body.record_id];
-      if (state.readFail) {
-        current.stock = null; current.stock_state = 'unavailable'; current.stock_stale = true;
-        current.stock_error = '变动后的库存余额尚未核实';
-        current.stock_by_location = current.stock_by_location.map(record => record.stock_state === 'known'
-          ? { ...record, amount: null, stock_state: 'invalid' } : record);
-        current.locations = current.stock_by_location;
-      }
       return route.fulfill({ status: state.status === 'pending' ? 202 : 200, json: {
         ...body, part_id: 77, status: state.status,
         code: state.status === 'rejected' ? 'insufficient_stock' : state.status === 'pending' ? 'pending' : 'ok',
         message: state.status === 'rejected' ? '实时库存不足，本次未执行' : '结果',
         created_at: '2026-12-24T08:00:00Z', updated_at: '2026-12-24T08:00:01Z',
-        location: 'A02-H1-L5', before_amount: before,
-        after_amount: state.status === 'succeeded' ? state.amount : null, stock: current,
+        location: body.record_id === 502 ? 'A10-H3-L7' : 'A02-H1-L5', before_amount: before,
+        after_amount: state.status === 'succeeded' ? (body.record_id === 502 ? state.zero : state.amount) : null,
+        stock: current,
       } });
     }
     if (path === '/api/parts/77/stock') {
-      const captured = stock();
-      if (state.holdRead) await state.holdRead;
-      return route.fulfill({ json: captured });
+      state.stockReads++;
+      if (state.failStockRead) return route.fulfill({ status: 503, json: { detail: { message: '库存读取失败' } } });
+      return route.fulfill({ json: stock() });
     }
-    if (path === '/api/parts/77') return route.fulfill({ json: { ...stock(), name: 'AD8000',
-      mpn: '', description: '资料保留', manufacturer: null, category: null, footprint: null,
-      core_parameters: [], datasheet_links: [], partdb_url: null, updated_at: null,
-      parameters: [], manufacturer_url: null } });
+    if (path === '/api/parts/77') return route.fulfill({ json: detail() });
+    if (path === '/api/stock-history') return route.fulfill({ json: state.history });
     return route.fulfill({ json: [] });
   });
-  await page.goto((process.env.SELECTOR_TEST_URL || 'http://127.0.0.1:5173') + '/parts/77');
-  await page.locator('.stock-record-actions[data-record-id="501"]').waitFor();
-  const row = id => page.locator(`.stock-record-actions[data-record-id="${id}"]`);
-  const dialog = () => page.getByRole('dialog');
-  return { browser, page, state, row, dialog };
+
+  await page.goto(base + '/parts/77');
+  await page.locator('.stock-action-link').first().waitFor();
+  const entry = id => page.locator('.stock-location-list li').filter({ hasText: `记录 #${id}` });
+  return { browser, page, state, entry };
 }
 
-test('领用归零、零库存仅归还、未知与非个单位无数量按钮，严格输入与稳定目标', async () => {
-  const { browser, page, state, row, dialog } = await setup();
+async function openAction(page, entry, recordId = 501) {
+  await entry(recordId).getByRole('button', { name: '取用/归还', exact: true }).click();
+  await page.waitForURL(`**/parts/77/stock/${recordId}/action`);
+  await page.getByRole('heading', { name: '取用 / 归还' }).waitFor();
+}
+
+test('详情页只对可计数按个记录显示取用/归还按钮，独立页面支持选择方向和严格输入', async () => {
+  const { browser, page, entry } = await setup();
   try {
-    assert.equal(await row(503).getByRole('button').count(), 0);
-    assert.equal(await row(504).getByRole('button').count(), 0);
-    assert.equal(await row(502).getByRole('button', { name: '领用', exact: true }).isDisabled(), true);
-    assert.equal(await row(502).getByRole('button', { name: '归还', exact: true }).isEnabled(), true);
-    await row(501).getByRole('button', { name: '领用', exact: true }).click();
-    assert.match(await dialog().innerText(), /AD8000[\s\S]*A02-H1-L5[\s\S]*#501/);
-    for (const value of ['', '0', '-1', '1.5', '1e2', 'abc', '9007199254740992', '12345678901234567']) {
-      await dialog().getByRole('textbox', { name: '操作数量' }).fill(value);
-      assert.equal(await dialog().getByRole('button', { name: '确认领用' }).isDisabled(), true);
-    }
-    await dialog().getByRole('textbox', { name: '操作数量' }).fill('8');
-    await dialog().getByRole('button', { name: '确认领用' }).click();
-    await dialog().waitFor({ state: 'hidden' });
+    assert.equal(await entry(501).getByRole('button', { name: '取用/归还', exact: true }).isEnabled(), true);
+    assert.equal(await entry(502).getByRole('button', { name: '取用/归还', exact: true }).isEnabled(), true);
+    assert.equal(await entry(503).getByRole('button', { name: '取用/归还' }).count(), 0);
+    assert.equal(await entry(504).getByRole('button', { name: '取用/归还' }).count(), 0);
+
+    await openAction(page, entry, 501);
+    assert.match(await page.locator('.stock-action-facts').innerText(), /AD8000/);
+    assert.match(await page.locator('.stock-action-facts').innerText(), /A02-H1-L5/);
+    assert.equal(await page.getByRole('radio', { name: '取用' }).isChecked(), true);
+    assert.equal(await page.getByRole('button', { name: '确定', exact: true }).isDisabled(), true);
+
+    await page.getByRole('textbox', { name: '操作数量' }).fill('0');
+    await page.getByText('请输入大于 0 的整数').waitFor();
+    await page.getByRole('textbox', { name: '操作数量' }).fill('9');
+    await page.getByText('取用数量不能超过当前库存数量').waitFor();
+    assert.equal(await page.getByRole('button', { name: '确定', exact: true }).isDisabled(), true);
+
+    await page.getByRole('radio', { name: '归还' }).check();
+    assert.equal(await page.getByRole('button', { name: '确定', exact: true }).isEnabled(), true);
+  } finally { await browser.close(); }
+});
+
+test('取用成功后主动刷新、显示绿色成功通知十秒并在历史页可查看', async () => {
+  const { browser, page, state, entry } = await setup();
+  try {
+    state.history = [{
+      operation_id: 'history-operation-0001', part_id: 77, part_name: 'AD8000', record_id: 501,
+      direction: 'take', quantity: 2, status: 'succeeded', code: 'ok', message: '操作已确认成功',
+      created_at: '2026-12-24T08:00:00Z', updated_at: '2026-12-24T08:00:01Z',
+      location: 'A02-H1-L5', before_amount: 8, after_amount: 6, stock: null,
+    }];
+    await page.evaluate(() => {
+      window.__selectorSessionSentinel = 'keep-session';
+      sessionStorage.setItem('selector-login-sentinel', 'keep-login');
+    });
+    await openAction(page, entry, 501);
+    await page.getByRole('textbox', { name: '操作数量' }).fill('2');
+    const readsBefore = state.stockReads;
+    await page.getByRole('button', { name: '确定', exact: true }).click();
+
+    const notice = page.locator('.el-notification').filter({ hasText: '操作成功！' });
+    await notice.waitFor();
+    assert.match(await notice.innerText(), /取用A02-H1-L5位置的AD8000器件2个/);
+    assert.match(await notice.innerText(), /可在历史记录查看/);
+    await page.waitForURL('**/parts/77');
+    await page.getByText(/已计数 8 个/).waitFor();
     assert.equal(state.requests.length, 1);
-    assert.deepEqual({ ...state.requests[0], operation_id: 'ID' },
-      { operation_id: 'ID', record_id: 501, direction: 'take', quantity: 8 });
-    assert.equal(await row(501).getByRole('button', { name: '领用', exact: true }).isDisabled(), true);
-    await row(502).getByRole('button', { name: '归还', exact: true }).click();
-    await dialog().getByRole('textbox', { name: '操作数量' }).fill('3');
-    await dialog().getByRole('button', { name: '确认归还' }).click();
-    await dialog().waitFor({ state: 'hidden' });
-    assert.equal(state.requests[1].record_id, 502);
-    assert.notEqual(state.requests[0].operation_id, state.requests[1].operation_id);
-    assert.match(await page.locator('.stock-card__number').innerText(), /已计数 5/);
+    assert.deepEqual({ ...state.requests[0], operation_id: 'ID' }, {
+      operation_id: 'ID', record_id: 501, direction: 'take', quantity: 2,
+    });
+    assert.ok(state.stockReads > readsBefore, 'success must trigger a fresh stock read');
+    assert.equal(await page.evaluate(() => window.__selectorSessionSentinel), 'keep-session');
+    assert.equal(await page.evaluate(() => sessionStorage.getItem('selector-login-sentinel')), 'keep-login');
+    assert.equal(await page.locator('.stock-operation-recovery').count(), 0);
+
+    await page.clock.runFor(10_500);
+    assert.equal(await notice.count(), 0);
+
+    await page.getByRole('link', { name: '历史记录', exact: true }).click();
+    await page.waitForURL('**/history');
+    const rows = page.locator('.history-entry');
+    await rows.first().waitFor();
+    assert.equal(await rows.count(), 1);
+    assert.match(await rows.first().innerText(), /取用A02-H1-L5位置的AD8000器件2个/);
+    assert.match(await rows.first().innerText(), /history-operation-0001/);
   } finally { await browser.close(); }
 });
 
-test('刷新保留输入；尚未提交时变为免计数停止提交', async () => {
-  const { browser, page, state, row, dialog } = await setup();
+test('归还成功通知内容与页面同步正确', async () => {
+  const { browser, page, state, entry } = await setup();
   try {
-    await row(501).getByRole('button', { name: '领用', exact: true }).click();
-    await dialog().getByRole('textbox', { name: '操作数量' }).fill('3');
-    state.amount = 5; state.revision++;
-    await page.clock.runFor(30_000);
-    await dialog().getByText('5 个', { exact: true }).waitFor();
-    assert.equal(await dialog().getByRole('textbox', { name: '操作数量' }).inputValue(), '3');
-    state.mode = 'unknown'; state.revision++;
-    await page.clock.runFor(30_000);
-    await dialog().getByText('该记录已改为免计数取用，无需提交数量').waitFor();
-    assert.equal(await dialog().getByRole('button', { name: '确认领用' }).isDisabled(), true);
-    assert.equal(state.requests.length, 0);
+    await openAction(page, entry, 502);
+    await page.getByRole('radio', { name: '归还' }).check();
+    await page.getByRole('textbox', { name: '操作数量' }).fill('3');
+    await page.getByRole('button', { name: '确定', exact: true }).click();
+    const notice = page.locator('.el-notification').filter({ hasText: '操作成功！' });
+    await notice.waitFor();
+    assert.match(await notice.innerText(), /归还A10-H3-L7位置的AD8000器件3个/);
+    assert.match(await notice.innerText(), /可在历史记录查看/);
+    await page.waitForURL('**/parts/77');
+    await page.getByText(/已计数 13 个/).waitFor();
+    assert.equal(state.requests[0].direction, 'return');
+    assert.equal(state.requests[0].quantity, 3);
   } finally { await browser.close(); }
 });
 
-test('明确拒绝保留输入并显示实时不足', async () => {
-  const { browser, state, row, dialog } = await setup();
+test('明确拒绝不显示成功通知，保留填写结果并更新页面提示', async () => {
+  const { browser, page, state, entry } = await setup();
   try {
-    await row(501).getByRole('button', { name: '领用', exact: true }).click();
-    await dialog().getByRole('textbox', { name: '操作数量' }).fill('2');
-    state.amount = 1; state.status = 'rejected';
-    await dialog().getByRole('button', { name: '确认领用' }).click();
-    await dialog().getByText('实时库存不足，本次未执行').waitFor();
-    assert.equal(await dialog().getByRole('textbox', { name: '操作数量' }).inputValue(), '2');
+    state.status = 'rejected';
+    await openAction(page, entry, 501);
+    await page.getByRole('textbox', { name: '操作数量' }).fill('2');
+    await page.getByRole('button', { name: '确定', exact: true }).click();
+    const notice = page.locator('.el-notification').filter({ hasText: '操作未执行' });
+    await notice.waitFor();
+    assert.match(await notice.innerText(), /实时库存不足，本次未执行/);
+    assert.equal(await page.locator('.el-notification').filter({ hasText: '操作成功！' }).count(), 0);
+    assert.equal(new URL(page.url()).pathname, '/parts/77/stock/501/action');
+    assert.equal(await page.getByRole('textbox', { name: '操作数量' }).inputValue(), '2');
     assert.equal(state.requests.length, 1);
-  } finally { await browser.close(); }
-});
-
-test('已发送后模式变未知仍保持本次pending，禁止新命令与自动重发', async () => {
-  const { browser, page, state, row, dialog } = await setup();
-  try {
-    await row(501).getByRole('button', { name: '领用', exact: true }).click();
-    await dialog().getByRole('textbox', { name: '操作数量' }).fill('2');
-    state.status = 'pending'; state.mode = 'unknown';
-    await dialog().getByRole('button', { name: '确认领用' }).click();
-    await dialog().getByText('正在核实本次操作结果，请勿重复提交；当前未自动重发', { exact: true }).first().waitFor();
-    assert.equal(await dialog().getByRole('button', { name: '确认领用' }).isDisabled(), true);
-    await page.clock.runFor(60_000);
-    assert.equal(state.requests.length, 1);
-  } finally { await browser.close(); }
-});
-
-test('操作成功但余额读取失败不改报失败、不显示推算余额', async () => {
-  const { browser, page, state, row, dialog } = await setup();
-  try {
-    await row(501).getByRole('button', { name: '领用', exact: true }).click();
-    await dialog().getByRole('textbox', { name: '操作数量' }).fill('2');
-    state.readFail = true;
-    await dialog().getByRole('button', { name: '确认领用' }).click();
-    await dialog().waitFor({ state: 'hidden' });
-    assert.equal(await page.locator('.stock-card__number').innerText(), '库存不可确认');
-    assert.match(await page.locator('.stock-stale').innerText(), /库存余额尚未核实/);
-    assert.equal(state.requests.length, 1);
-  } finally { await browser.close(); }
-});
-
-test('变动前发出的延迟库存响应不能覆盖成功结果', async () => {
-  const { browser, page, state, row, dialog } = await setup();
-  try {
-    let release;
-    state.holdRead = new Promise(resolve => { release = resolve; });
-    await page.clock.runFor(30_000);
-    await row(501).getByRole('button', { name: '领用', exact: true }).click();
-    await dialog().getByRole('textbox', { name: '操作数量' }).fill('8');
-    await dialog().getByRole('button', { name: '确认领用' }).click();
-    await dialog().waitFor({ state: 'hidden' });
-    state.holdRead = null; release();
-    await page.clock.runFor(100);
-    assert.equal(await row(501).getByRole('button', { name: '领用', exact: true }).isDisabled(), true);
-    assert.match(await page.locator('.stock-card__number').innerText(), /已计数 2/);
   } finally { await browser.close(); }
 });

@@ -71,9 +71,12 @@ def create_app(settings: Settings | None = None, *, stock_writer: SafeStockWrite
                 timeout_seconds=settings.request_timeout_seconds,
                 max_retries=settings.request_retries,
             )
-        app.state.service = CatalogService(settings, client)
-        app.state.stock_movements = StockMovementService(settings, app.state.service, stock_writer)
-        app.state.service.start()
+        service = CatalogService(settings, client)
+        app.state.service = service
+        # The HTTP adapter is installed only by explicit server composition:
+        # create_app(settings, stock_writer=verified_writer). No env flag constructs it.
+        app.state.stock_movements = StockMovementService(settings, service, stock_writer)
+        service.start()
         logger.info(
             "PartDB Selector ready (demo=%s, auth_mode=%s, docs=%s)",
             settings.demo_mode,
@@ -83,7 +86,7 @@ def create_app(settings: Settings | None = None, *, stock_writer: SafeStockWrite
         try:
             yield
         finally:
-            await app.state.service.aclose()
+            await service.aclose()
 
     app = FastAPI(
         title=settings.site_name,
@@ -180,6 +183,19 @@ def create_app(settings: Settings | None = None, *, stock_writer: SafeStockWrite
         results = request.app.state.stock_movements.pending_operations(part_id)
         return JSONResponse(content=[item.model_dump(mode="json") for item in results],
                             headers={"Cache-Control": "no-store"})
+
+    @app.get("/api/stock-history")
+    async def stock_history(
+        request: Request,
+        limit: int = Query(default=200, ge=1, le=200),
+    ):
+        results = request.app.state.stock_movements.history(limit)
+        payload = []
+        for result in results:
+            item = result.model_dump(mode="json")
+            item["part_name"] = request.app.state.service.part_name(result.part_id)
+            payload.append(item)
+        return JSONResponse(content=payload, headers={"Cache-Control": "no-store"})
 
     @app.get("/api/stock-operations/{operation_id}", response_model=StockMovementResult)
     async def get_stock_operation(

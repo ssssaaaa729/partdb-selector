@@ -125,7 +125,7 @@ PARTDB_READONLY_TOKEN=只读账号的Token
 # 或 PARTDB_TOKEN_FILE=...
 ```
 
-Part-DB 是唯一权威库存来源；只读站本身不提供任何写接口，也没有任意转发 Part-DB API 的代理。
+Part-DB 是唯一权威库存来源；查询链路保持只读，没有任意转发 Part-DB API 的代理。可选的本地库存写入扩展由服务端显式注入 `PartDBStockWriter`，默认关闭，详见 `docs/stock-movements.md`。
 
 ## Docker Compose
 

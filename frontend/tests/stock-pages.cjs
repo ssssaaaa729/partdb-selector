@@ -44,7 +44,7 @@ test('真实演示 API 的库存通过搜索、详情和对比页面呈现', asy
     await page.goto(`${url}/parts/1002`);
     await page.waitForSelector('.stock-location-list');
     assert.equal(await page.locator('.stock-card__number').innerText(), '免计数取用');
-    assert.match(await page.locator('.stock-card__hint').filter({ hasText: '实物以现场为准' }).innerText(), /实物以现场为准/);
+    assert.match(await page.locator('.stock-card__hint').filter({ hasText: '库存最后更新' }).innerText(), /库存最后更新/);
     assert.equal(await page.locator('input').count(), 0);
     assert.equal(await page.getByRole('button', { name: /领用|归还/ }).count(), 0);
     await page.goto(`${url}/compare`);

@@ -161,7 +161,7 @@ def main():
                 stop(process)
             for handle in handles:
                 handle.close()
-    unavailable("real-partdb", "No authorized non-production instance/credentials; real write adapter not implemented")
+    unavailable("real-partdb", "Local clone HTTP integration is recorded separately; no authorized non-production deployed instance/credentials")
     report["finished_at"] = datetime.now(timezone.utc).isoformat()
     report["local_suite_passed"] = all(item["status"] == "passed" for item in report["stages"]
                                        if item["name"] != "real-partdb")

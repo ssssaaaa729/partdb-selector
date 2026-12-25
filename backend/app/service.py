@@ -89,6 +89,15 @@ class CatalogService:
     def _load_demo_raw(self) -> dict[str, Any]:
         return json.loads(DEMO_CATALOG_PATH.read_text(encoding="utf-8"))
 
+    def part_name(self, part_id: int) -> str | None:
+        snapshot = self._snapshot
+        if snapshot is None:
+            return None
+        for part in snapshot.parts:
+            if part.id == part_id:
+                return part.name
+        return None
+
     async def _fetch_parameters(self, ids: list[int]) -> tuple[dict[int, dict[str, Any]], list[str]]:
         if self.client is None or not ids:
             return {}, []

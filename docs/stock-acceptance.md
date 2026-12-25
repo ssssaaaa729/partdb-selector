@@ -2,6 +2,8 @@
 
 日期：2026-12-24。集成分支：`codex/selector-stock-movements`。
 
+> 本文前半保留 `247c18e` 的原始归档与历史结论；本地 Part-DB 扩展与真实 HTTP 适配器是在其后的单独阶段完成的，最新状态见文末“本地安全扩展联调补充”。
+
 ## 当前结论与证据范围
 
 **本地自动化验收全绿，但真实领用／归还仍不可开放；不宣称全规格完工。**
@@ -85,3 +87,18 @@ $runtime = 'C:\Users\23646\.cache\codex-runtimes\codex-primary-runtime\dependenc
 2. 获得授权的非生产实例、精确版本、独立最小写权限和写入窗口；验证两路 Selector＋Part-DB 管理端竞争、模式竞争、同操作ID、丢响应、权威关联核实及重启恢复，并确认真实单位和目标身份。
 3. 按 `stock-write-capabilities.md`、`stock-movements.md`、`deployment.md` 完成受支持单主机共享本地文件拓扑、持久绝对 journal／观察路径、卷／备份恢复演练、精确 public origin、Basic或受信代理隔离；不支持的多主机／独立磁盘不得擅自启用。
 4. 收齐真实环境证据并另获部署授权后，才可重新评估写入开关；本轮不部署、不改生产权限／数据库、不清除待确认保护，也不改规格或将验收勾选改成全通过。
+
+## 本地安全扩展联调补充（2026-12-24，后续阶段）
+
+用户已明确授权在本地 Part-DB 源码副本实现最小安全扩展。该阶段新增了版本化 Part/PartLot、幂等操作表与原子服务、Selector 专用 API、REST/MCP/表单旧版本校验，以及 Selector 的 `backend/app/partdb_stock.py::PartDBStockWriter`。写入默认仍为关闭，未部署、未连接生产、未使用生产凭据。
+
+| 证据 | 结果 | 边界 |
+| --- | --- | --- |
+| 上游本地 PHPUnit（新增与受影响路径） | 110 tests、354 assertions 通过（含版本化、Selector API、REST/MCP、库存 helper、批量与项目构建回归） | 本地 SQLite + fixtures，不等同于生产 |
+| PHPStan level 5／PHP 语法／Doctrine 映射／路由 YAML／Twig linter | 全部通过 | 静态与映射验证 |
+| 本地 Part-DB HTTP 进程联调 | 复核通过：目标 token `v1-1-1`；管理端 REST PATCH 抢先改为 0 后，旧 Selector 请求得到 `target_changed` 与持久化 `confirmed_amount=0`/`target_observed_at`；随后原子归还成功、同 operation_id 重传与 lookup 一致；服务重启后回执仍可查 | 仅 127.0.0.1 + 官方源码副本 + 本地 SQLite；不是获授权部署实例验收 |
+| 只读权限边界 | 只读 API Token 通过真实 HTTP 写请求得到持久化 `upstream_denied` 回执，库存不变 | 生产账号映射仍需运维验证 |
+| Selector 集中验收（`scripts/run_stock_acceptance.py`，独立操作页与历史记录改版后） | Python/脚本 **143 passed**；离线写门禁按预期 `blocked` 退出2；`vue-tsc` 与 Vite build 通过；7 个浏览器测试文件 **24 passed**；覆盖独立取用/归还页、绿色成功通知10秒收起、主动刷新、历史记录页、pending/window恢复与旧响应保护；报告位于 `.stock-acceptance/front-end-redesign-final2/report.json` | MockTransport 单测与本地 HTTP 联调分别列示 |
+| 管理端前端浏览器用例 | 上游 `PartControllerTest` 因本地未构建 `public/build/entrypoints.json` 无法渲染页面（环境缺口）；已用 Twig/YAML linter 校验改动模板，未把该环境失败计为通过 | 仍需有前端构建资产的非生产实例复验 |
+
+写入生产门禁仍保持关闭：尚缺经批准的非生产部署实例、最小权限凭据映射、管理端交错并发与丢响应实测、数据库迁移演练以及部署授权。

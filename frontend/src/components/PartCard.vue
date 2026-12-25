@@ -12,7 +12,7 @@ const inCompare = computed(() => compare.has(props.part.id));
 const stockText = computed(() => {
   const stock = props.part.stock;
   if (props.part.stock_state === 'unknown') return '免计数取用';
-  if (props.part.stock_state === 'unavailable') return '库存不可确认';
+  if (props.part.stock_state === 'unavailable') return '—';
   const value = Number(stock);
   const amount = Number.isFinite(value) ? (Number.isInteger(value) ? String(value) : value.toFixed(2)) : '—';
   return props.part.stock_state === 'mixed' ? `已计数 ${amount} 个，另有免计数库存` : amount;
@@ -24,7 +24,7 @@ const stockClass = computed(() => ({
 
 const stockSourceLabel = computed(() => {
   if (props.part.has_unknown_stock) return '实物以现场为准';
-  if (props.part.stock_state === 'unavailable') return '读取或字段异常';
+  if (props.part.stock_state === 'unavailable') return '';
   return props.part.stock_source === 'lots' ? '来自 Part-DB 库存记录' : '来自 Part-DB 总库存';
 });
 

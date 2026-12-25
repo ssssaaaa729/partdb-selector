@@ -9,6 +9,8 @@ const router = createRouter({
     { path: '/', name: 'home', component: () => import('./views/HomeView.vue') },
     { path: '/search', name: 'search', component: () => import('./views/SearchView.vue') },
     { path: '/parts/:id(\\d+)', name: 'part', component: () => import('./views/PartDetailView.vue'), props: true },
+    { path: '/parts/:id(\\d+)/stock/:recordId(\\d+)/action', name: 'stock-action', component: () => import('./views/StockActionView.vue') },
+    { path: '/history', name: 'history', component: () => import('./views/HistoryView.vue') },
     { path: '/compare', name: 'compare', component: () => import('./views/CompareView.vue') },
     { path: '/:pathMatch(.*)*', redirect: '/' },
   ],

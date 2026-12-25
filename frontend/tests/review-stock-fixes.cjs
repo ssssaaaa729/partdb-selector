@@ -15,8 +15,8 @@ function detailHarness() {
     stock_state: 'known', locations: [{ record_id: 501, amount: 6, stock_state: 'known' }],
     stock_by_location: [{ record_id: 501, amount: 6, stock_state: 'known' }], pending_record_ids: [501] };
   const context = { detail: { value: stock }, stockRequestError: { value: '' },
-    stockRefreshing: { value: true }, stockGeneration: 0, deferredRecoveryResults: [],
-    remembered: [], retries: 0 };
+    stockRefreshing: { value: true }, stockGeneration: 0, stockCommandsInFlight: 0,
+    deferredRecoveryResults: [], remembered: [], retries: 0, document: { hidden: false } };
   context.rememberStock = stock => context.remembered.push(stock);
   context.retryCurrentStock = () => { context.retries++; };
   vm.createContext(context);
@@ -44,7 +44,7 @@ test('review: receipt without sortable stock evidence keeps balance and requests
   assert.equal(h.detail.value.stock, 6);
   assert.equal(h.remembered.length, 0);
   assert.equal(h.retries, 1);
-  assert.match(h.stockRequestError.value, /没有可排序/);
+  assert.match(h.stockRequestError.value, /库存余额尚未核实/);
 });
 
 test('review: newer source observation accepts a legitimate return, not a numerical minimum', () => {

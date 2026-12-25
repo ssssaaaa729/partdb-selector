@@ -93,12 +93,15 @@ async function setup(query = '', extraCount = 0) {
   await page.locator('.part-card').first().waitFor();
   const card = id => page.locator('.part-card').filter({ has: page.getByRole('link', { name: `Part ${id}`, exact: true }) });
   async function move(id, direction, quantity) {
-    await page.locator(`.stock-record-actions[data-record-id="${id * 10}"]`)
-      .getByRole('button', { name: direction, exact: true }).click();
-    const dialog = page.getByRole('dialog');
-    await dialog.getByRole('textbox', { name: '操作数量' }).fill(String(quantity));
-    await dialog.getByRole('button', { name: `确认${direction}` }).click();
-    await dialog.waitFor({ state: 'hidden' });
+    const recordId = id * 10;
+    await page.locator('.stock-location-list li').filter({ hasText: `记录 #${recordId}` })
+      .getByRole('button', { name: '取用/归还', exact: true }).click();
+    await page.waitForURL(`**/parts/${id}/stock/${recordId}/action`);
+    const uiDirection = direction === '领用' ? '取用' : direction;
+    await page.getByRole('radio', { name: uiDirection, exact: true }).check();
+    await page.getByRole('textbox', { name: '操作数量' }).fill(String(quantity));
+    await page.getByRole('button', { name: '确定', exact: true }).click();
+    await page.waitForURL(new RegExp(`/parts/${id}$`));
   }
   async function returned() {
     await page.locator('.search-page').waitFor();
@@ -122,7 +125,7 @@ test('领用归零后服务端移出筛选、总数与失效页码同步；混�
     assert.equal(state.searches.at(-1).in_stock_only, true);
     assert.equal(state.writes.length, 1);
     assert.ok(state.reads.filter(id => id === 77).length >= 2);
-    assert.equal(await page.locator('.part-card').getByRole('button', { name: /领用|归还/ }).count(), 0);
+    assert.equal(await page.locator('.part-card').getByRole('button', { name: /取用|归还/ }).count(), 0);
   } finally { await browser.close(); }
 });
 
@@ -174,21 +177,25 @@ test('详情返回链接与浏览器后退保留完整查询、参数、页大�
   } finally { await browser.close(); }
 });
 
-test('返回时库存和搜索失败保留详情已确认的新值，提示筛选排序总数陈旧', async () => {
+test('返回时库存和搜索失败保留详情已确认的新值，只显示最后更新时间，恢复后刷新', async () => {
   const { browser, page, state, card, move, returned } = await setup('?sort=stock_desc');
   try {
     await card(77).getByRole('link', { name: 'Part 77', exact: true }).click();
     await move(77, '归还', 12);
+    await page.locator('.stock-card__number').filter({ hasText: /^20$/ }).waitFor();
     state.failStock = true; state.failSearch = true;
     await page.goBack();
     await returned();
     assert.match(await card(77).locator('.stock-number').innerText(), /20/);
-    assert.match(await page.locator('.inline-banner--warn').innerText(), /陈旧/);
+    await page.getByText(/库存最后更新：/).waitFor();
+    assert.equal(await page.getByText('陈旧', { exact: false }).count(), 0);
+    assert.equal(await page.locator('.inline-banner--warn').count(), 0);
     assert.match(await page.locator('.results-toolbar').innerText(), /3 个结果/);
     assert.equal(state.writes.length, 1);
     state.failStock = false; state.failSearch = false;
-    await page.getByRole('button', { name: '重新同步' }).click();
-    await page.waitForFunction(() => !document.querySelector('.inline-banner--warn'));
+    await page.reload();
+    await returned();
+    await page.waitForFunction(() => !document.querySelector('.inline-banner'));
     assert.equal(await page.locator('.part-card').first().getByRole('link').first().innerText(), 'Part 77');
   } finally { await browser.close(); }
 });
@@ -226,14 +233,16 @@ test('返回时连目录元数据也读取失败，仍保旧结果及详情新�
   try {
     await card(77).getByRole('link', { name: 'Part 77', exact: true }).click();
     await move(77, '归还', 12);
+    await page.locator('.stock-card__number').filter({ hasText: /^20$/ }).waitFor();
     state.failMetadata = true;
     await page.goBack();
     await returned();
     assert.match(await card(77).locator('.stock-number').innerText(), /20/);
-    assert.match(await page.locator('.inline-banner--warn').innerText(), /目录元数据不可用/);
+    await page.getByText(/库存最后更新：/).waitFor();
     state.failMetadata = false;
-    await page.getByRole('button', { name: '重新同步' }).click();
-    await page.waitForFunction(() => !document.querySelector('.inline-banner--warn'));
+    await page.reload();
+    await returned();
+    await page.waitForFunction(() => !document.querySelector('.inline-banner'));
     assert.equal(await page.locator('.part-card').first().getByRole('link').first().innerText(), 'Part 77');
     assert.equal(state.writes.length, 1);
   } finally { await browser.close(); }

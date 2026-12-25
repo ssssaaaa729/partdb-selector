@@ -61,7 +61,7 @@ test('详情隐藏停止库存请求，切回立即发起读取，离开清理�
     });
     await page.goto(base + '/parts/77');
     await page.locator('.stock-card__number').waitFor();
-    await page.getByText('读取于', { exact: false }).waitFor();
+    await page.getByText('库存最后更新', { exact: false }).waitFor();
     const initial = reads;
     assert.ok(initial >= 1);
     const visibility = hidden => page.evaluate(hidden => {

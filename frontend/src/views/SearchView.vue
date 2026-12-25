@@ -355,7 +355,7 @@ onMounted(loadInitial);
 
       <section class="search-results">
         <div class="results-toolbar">
-          <span class="muted">{{ lastResponse?.stale ? '上次结果' : '共' }} <strong>{{ total }}</strong> 个结果</span>
+          <span class="muted">共 <strong>{{ total }}</strong> 个结果</span>
           <div class="results-toolbar__right">
             <span class="muted small" title="混合库存按已计数部分排序">排序（已计数部分优先）</span>
             <el-select v-model="sort" size="small" class="sort-select" @change="handleSortChange">
@@ -367,9 +367,8 @@ onMounted(loadInitial);
           </div>
         </div>
 
-        <div v-if="lastResponse?.stale || (error && lastResponse)" class="inline-banner inline-banner--warn" role="status">
-          库存或列表刷新尚未完成，保留已确认库存和上次结果；筛选、排序与总数可能陈旧。{{ error }}
-          <el-button size="small" text :disabled="loading" @click="retrySearch">重新同步</el-button>
+        <div v-if="lastResponse?.stale || (error && lastResponse)" class="inline-banner" role="status">
+          库存最后更新：{{ lastResponse?.source_loaded_at ? new Date(lastResponse.source_loaded_at).toLocaleString('zh-CN') : '暂无记录' }}
         </div>
         <p v-if="loading && lastResponse" class="muted" role="status">正在同步库存与搜索结果…</p>
 

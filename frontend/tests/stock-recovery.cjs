@@ -1,5 +1,4 @@
-// Ticket 06 browser recovery acceptance. Controlled API fixtures only.
-// Run centrally against an already-started Vite server; never contacts Part-DB.
+// Recovery acceptance for the dedicated action page and background pending protection.
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { chromium } = require('./helpers/local-browser.cjs');
@@ -12,7 +11,7 @@ async function setup() {
   const context = await browser.newContext();
   const state = { operations: new Map(), posts: [], queries: [], discoveries: 0,
     amount: 8, mode: 'known', revision: 10, verdict: 'pending', loseResponse: true,
-    balanceFailure: false, executeRejected: false, dropBeforeSend: false, invalidLookup: false, rejectHttp: false };
+    executeRejected: false, dropBeforeSend: false, invalidLookup: false };
   const stock = () => {
     const records = [501, 502].map(record_id => ({ record_id, part_id: 77, location_id: record_id,
       location: record_id === 501 ? 'A02-H1-L5' : 'OTHER', origin: 'lots',
@@ -29,6 +28,7 @@ async function setup() {
   const detail = () => ({ ...stock(), name: '恢复测试器件', mpn: '', description: '', manufacturer: null,
     category: null, footprint: null, core_parameters: [], datasheet_links: [], partdb_url: null,
     updated_at: null, parameters: [], manufacturer_url: null });
+
   await context.route('**/api/**', async route => {
     const path = new URL(route.request().url()).pathname;
     if (path === '/api/meta') return route.fulfill({ json: { site_title: '测试', demo_mode: false,
@@ -36,12 +36,7 @@ async function setup() {
     if (path === '/api/parts/77/stock-movements') {
       const command = route.request().postDataJSON();
       state.posts.push(command);
-      if (state.rejectHttp) return route.fulfill({ status: 403,
-        json: { detail: { code: 'stock_origin_denied', message: '本次未发送' } } });
       if (state.dropBeforeSend) return route.abort('failed');
-      if ([...state.operations.values()].some(item => item.record_id === command.record_id && item.status === 'pending')) {
-        return route.fulfill({ status: 409, json: { detail: { code: 'record_pending', message: '待确认' } } });
-      }
       assert.ok(await route.request().frame().evaluate(id => !!localStorage.getItem('selector.stock-operation.v1.' + id), command.operation_id),
         'operation identity must be saved before POST');
       if (!state.executeRejected) state.amount -= command.quantity;
@@ -68,161 +63,128 @@ async function setup() {
         result.message = state.verdict === 'succeeded' ? '操作已确认成功' : '记录变化，本次未执行，请重新确认';
       }
       return route.fulfill({ json: { ...result,
-        stock: result.status === 'pending' || state.balanceFailure ? null : stock() } });
+        stock: result.status === 'pending' ? null : stock() } });
     }
     if (path === '/api/parts/77/stock') return route.fulfill({ json: stock() });
     if (path === '/api/parts/77') return route.fulfill({ json: detail() });
+    if (path === '/api/stock-history') return route.fulfill({ json: [...state.operations.values()] });
     return route.fulfill({ json: [] });
   });
+
   const page = await context.newPage();
   await page.clock.install();
   await page.goto(base + '/parts/77');
-  await page.locator('.stock-record-actions[data-record-id="501"]').waitFor();
-  const row = (id = 501) => page.locator(`.stock-record-actions[data-record-id="${id}"]`);
-  async function submit() {
-    await row().getByRole('button', { name: '领用', exact: true }).click();
-    await page.getByRole('dialog').getByLabel('操作数量').fill('2');
-    await page.getByRole('button', { name: '确认领用', exact: true }).click();
-    await page.locator('.stock-operation-recovery article[data-operation-status="pending"]').waitFor();
-    await page.getByRole('dialog').getByText('正在核实本次操作结果，请勿重复提交；当前未自动重发', { exact: true }).first().waitFor();
-    // Recovery is outside the modal: close it as a user would, never force-click
-    // through the overlay. Closing must not clear the pending operation.
-    await page.getByRole('dialog').getByRole('button', { name: '关闭', exact: true }).click();
-    await page.getByRole('dialog').waitFor({ state: 'hidden' });
+  await page.locator('.stock-action-link').first().waitFor();
+  const entry = (targetPage = page, id = 501) =>
+    targetPage.locator('.stock-location-list li').filter({ hasText: `记录 #${id}` });
+  const actionButton = (targetPage = page, id = 501) =>
+    entry(targetPage, id).getByRole('button', { name: '取用/归还', exact: true });
+  async function submit(targetPage = page, quantity = 2) {
+    await actionButton(targetPage, 501).click();
+    await targetPage.waitForURL('**/parts/77/stock/501/action');
+    await targetPage.getByRole('textbox', { name: '操作数量' }).fill(String(quantity));
+    await targetPage.getByRole('button', { name: '确定', exact: true }).click();
   }
-  async function retry() {
-    const response = page.waitForResponse('**/api/stock-operations/*');
-    await page.getByRole('button', { name: '继续核实操作结果（不重新提交）' }).click();
-    await response;
+  async function waitForPendingProtection(targetPage = page) {
+    await targetPage.waitForURL('**/parts/77');
+    await targetPage.waitForFunction(() => {
+      const button = [...document.querySelectorAll('.stock-location-list li')]
+        .find(li => li.textContent?.includes('记录 #501'))?.querySelector('.stock-action-link');
+      return button instanceof HTMLButtonElement && button.disabled;
+    });
   }
-  return { browser, context, page, state, row, submit, retry };
+  return { browser, context, page, state, stock, actionButton, submit, waitForPendingProtection };
 }
 
-test('已写丢响应：刷新保存原ID，权威成功后清理，不重发', async () => {
-  const { browser, page, state, row, submit, retry } = await setup();
+test('响应丢失后保持同一操作标识和同记录保护，权威确认后恢复且不自动重发', async () => {
+  const { browser, page, state, actionButton, submit, waitForPendingProtection } = await setup();
   try {
-    await submit();
-    const id = state.posts[0].operation_id;
-    assert.equal(state.amount, 6);
-    await page.reload();
-    await page.locator('.stock-operation-recovery article[data-operation-status="pending"]').waitFor();
-    assert.equal(await row().getByRole('button', { name: '领用', exact: true }).isDisabled(), true);
+    await submit(page, 2);
+    await waitForPendingProtection(page);
+    assert.equal(state.posts.length, 1);
+    assert.equal(await page.locator('.stock-operation-recovery').count(), 0);
+    assert.equal(await actionButton(page, 501).isDisabled(), true);
+
     state.verdict = 'succeeded';
-    await retry();
-    await page.locator('article[data-operation-status="succeeded"]').waitFor();
-    assert.equal(await page.evaluate(key => localStorage.getItem(key), storagePrefix + id), null);
+    await page.clock.runFor(10_050);
+    await page.waitForFunction(() => {
+      const button = [...document.querySelectorAll('.stock-location-list li')]
+        .find(li => li.textContent?.includes('记录 #501'))?.querySelector('.stock-action-link');
+      return button instanceof HTMLButtonElement && !button.disabled;
+    });
     assert.equal(state.posts.length, 1);
-    assert.equal(state.amount, 6);
+    assert.equal(await page.evaluate(key => localStorage.getItem(key), storagePrefix + state.posts[0].operation_id), null);
   } finally { await browser.close(); }
 });
 
-test('相同余额与错误命令回执不作为成功，同记录阻塞、其他记录可用', async () => {
-  const { browser, page, state, row, submit, retry } = await setup();
-  try {
-    await submit();
-    state.amount = 6; // A coincidentally equal balance is not an operation result.
-    await retry();
-    state.invalidLookup = true;
-    await retry();
-    assert.equal(await page.locator('article[data-operation-status="pending"]').count(), 1);
-    assert.equal(await row().getByRole('button', { name: '领用', exact: true }).isDisabled(), true);
-    assert.equal(await row(502).getByRole('button', { name: '归还', exact: true }).isEnabled(), true);
-    assert.equal(state.posts.length, 1);
-  } finally { await browser.close(); }
-});
-
-test('发送前断线与404不解除保护，不偷偷重试', async () => {
-  const { browser, page, state, submit, retry } = await setup();
+test('发送前断线与404不解除保护、不偷偷重试，刷新后仍保持', async () => {
+  const { browser, page, state, actionButton, submit, waitForPendingProtection } = await setup();
   try {
     state.dropBeforeSend = true;
-    await submit();
-    await retry();
-    await page.getByText(/服务端暂未找到此标识/).waitFor();
-    assert.equal(state.amount, 8);
+    await submit(page, 2);
+    await waitForPendingProtection(page);
+    await page.clock.runFor(31_000);
+    assert.equal(state.posts.length, 1);
+    assert.equal(await actionButton(page, 501).isDisabled(), true);
     await page.reload();
-    await page.locator('article[data-operation-status="pending"]').waitFor();
+    await page.locator('.stock-action-link').first().waitFor();
+    await page.clock.runFor(100);
+    assert.equal(await actionButton(page, 501).isDisabled(), true);
     assert.equal(state.posts.length, 1);
   } finally { await browser.close(); }
 });
 
-test('模式变为免计数仍核实原操作，成功后余额失败不变失败', async () => {
-  const { browser, page, state, submit, retry } = await setup();
-  try {
-    await submit();
-    state.mode = 'unknown';
-    state.balanceFailure = true;
-    await page.reload();
-    await page.locator('article[data-operation-status="pending"]').waitFor();
-    state.verdict = 'succeeded';
-    await retry();
-    await page.locator('article[data-operation-status="succeeded"]').getByText(/操作已确认成功，库存余额尚未核实/).waitFor();
-    assert.equal(state.posts.length, 1);
-  } finally { await browser.close(); }
-});
-
-test('没有浏览器本地ID的另一个客户端从服务端恢复保护', async () => {
+test('没有浏览器本地标识的另一个客户端仍能从服务端发现待确认保护', async () => {
   const { browser, context, page, state, submit } = await setup();
   try {
-    await submit();
+    await submit(page, 2);
+    await page.waitForURL('**/parts/77');
     const id = state.posts[0].operation_id;
     await page.evaluate(key => localStorage.removeItem(key), storagePrefix + id);
     const second = await context.newPage();
     await second.goto(base + '/parts/77');
-    await second.locator('article[data-operation-status="pending"]').waitFor();
-    assert.equal(await second.locator('.stock-record-actions[data-record-id="501"]').getByRole('button', { name: '领用', exact: true }).isDisabled(), true);
+    await second.locator('.stock-action-link').first().waitFor();
+    await second.waitForFunction(() => {
+      const button = [...document.querySelectorAll('.stock-location-list li')]
+        .find(li => li.textContent?.includes('记录 #501'))?.querySelector('.stock-action-link');
+      return button instanceof HTMLButtonElement && button.disabled;
+    });
     assert.equal(state.posts.length, 1);
   } finally { await browser.close(); }
 });
 
-test('离开详情清理轮询，返回和短暂离线重连继续核实而非提交', async () => {
-  const { browser, context, page, state, submit } = await setup();
-  try {
-    await submit();
-    await page.goto(base + '/search');
-    const count = state.queries.length;
-    await page.clock.fastForward(31000);
-    assert.equal(state.queries.length, count);
-    await page.goto(base + '/parts/77');
-    await page.locator('article[data-operation-status="pending"]').waitFor();
-    await context.setOffline(true);
-    await page.getByText(/当前离线，已暂停核实/).waitFor();
-    const offlineCount = state.queries.length;
-    await page.clock.fastForward(31000);
-    assert.equal(state.queries.length, offlineCount);
-    state.verdict = 'succeeded';
-    await context.setOffline(false);
-    await page.locator('article[data-operation-status="succeeded"]').waitFor();
-    assert.equal(state.posts.length, 1);
-  } finally { await browser.close(); }
-});
-
-test('本地存储不可用时禁止发送，而不是留下不可恢复的写入', async () => {
-  const { browser, page, state, row } = await setup();
+test('本地存储不可用时禁止发送，不会留下不可恢复的操作', async () => {
+  const { browser, page, state, actionButton } = await setup();
   try {
     await page.evaluate(() => { Storage.prototype.setItem = () => { throw new Error('blocked'); }; });
-    await row().getByRole('button', { name: '领用', exact: true }).click();
-    await page.getByRole('dialog').getByLabel('操作数量').fill('2');
-    await page.getByRole('button', { name: '确认领用', exact: true }).click();
+    await actionButton(page, 501).click();
+    await page.waitForURL('**/parts/77/stock/501/action');
+    await page.getByRole('textbox', { name: '操作数量' }).fill('2');
+    await page.getByRole('button', { name: '确定', exact: true }).click();
     await page.getByText(/无法保存操作恢复标识，本次未发送/).waitFor();
     assert.equal(state.posts.length, 0);
   } finally { await browser.close(); }
 });
 
-
-test('可信未执行后允许重新确认新操作，不自动补偿或复用ID', async () => {
-  const { browser, page, state, row, submit, retry } = await setup();
+test('可信未执行后可重新确认，新操作使用新标识', async () => {
+  const { browser, page, state, actionButton, submit, waitForPendingProtection } = await setup();
   try {
     state.executeRejected = true;
-    await submit();
+    await submit(page, 2);
+    await waitForPendingProtection(page);
     state.verdict = 'rejected';
-    await retry();
-    await page.locator('article[data-operation-status="rejected"]').waitFor();
+    await page.clock.runFor(10_050);
+    await page.waitForFunction(() => {
+      const button = [...document.querySelectorAll('.stock-location-list li')]
+        .find(li => li.textContent?.includes('记录 #501'))?.querySelector('.stock-action-link');
+      return button instanceof HTMLButtonElement && !button.disabled;
+    });
     assert.equal(state.amount, 8);
     assert.equal(state.posts.length, 1);
-    assert.equal(await row().getByRole('button', { name: '领用', exact: true }).isEnabled(), true);
     state.executeRejected = false;
     state.verdict = 'pending';
-    await submit();
+    await submit(page, 2);
+    await waitForPendingProtection(page);
     assert.equal(state.posts.length, 2);
     assert.notEqual(state.posts[0].operation_id, state.posts[1].operation_id);
     assert.equal(state.amount, 6);

@@ -8,6 +8,7 @@ import type {
   PartStock,
   SearchRequest,
   SearchResponse,
+  StockHistoryItem,
   StockMovementCommand,
   StockMovementResult,
 } from './types';
@@ -99,6 +100,9 @@ export const api = {
   },
   getPendingStockOperations(partId: number, signal?: AbortSignal): Promise<StockMovementResult[]> {
     return request(`/parts/${partId}/stock-operations`, { cache: 'no-store', signal });
+  },
+  getStockHistory(limit = 200): Promise<StockHistoryItem[]> {
+    return request(`/stock-history?limit=${encodeURIComponent(limit)}`, { cache: 'no-store' });
   },
   getPartStock(partId: number): Promise<PartStock> {
     return request(`/parts/${partId}/stock`);

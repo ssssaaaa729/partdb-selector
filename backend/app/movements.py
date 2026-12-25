@@ -1,4 +1,7 @@
-"""Controlled stock commands and recovery. No production HTTP writer is supplied.
+"""Controlled stock commands and recovery.
+
+A server-injected SafeStockWriter is required; PartDBStockWriter is the local
+Part-DB extension adapter. It remains uninstalled unless configured explicitly.
 
 A verified adapter must atomically revalidate the whole target (owner, piece unit,
 counting mode, version/location and balance) and apply a single delta. A process
@@ -15,7 +18,7 @@ from pathlib import Path
 from typing import Literal, Protocol
 from urllib.parse import urlsplit
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from .config import Settings
 from .errors import ResourceNotFound, UpstreamError
@@ -33,6 +36,14 @@ class VerifiedStockCapabilities(BaseModel):
     authoritative_operation_lookup: Literal[True]
     least_privilege: Literal[True]
 
+    @field_validator("evidence_reference")
+    @classmethod
+    def evidence_reference_must_not_be_blank(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("evidence_reference must not be blank")
+        return value
+
 
 class StockTarget(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
@@ -47,7 +58,8 @@ class StockTarget(BaseModel):
 
 
 ReceiptCode = Literal["ok", "insufficient_stock", "target_changed", "unsupported_unit",
-                      "unknown_stock", "target_mismatch", "upstream_denied", "pending"]
+                      "unknown_stock", "target_mismatch", "upstream_denied", "pending",
+                      "quantity_overflow", "location_full", "operation_conflict"]
 
 
 class StockWriteReceipt(BaseModel):
@@ -64,6 +76,9 @@ class StockWriteReceipt(BaseModel):
     location: str | None = None
     before_amount: int | None = Field(default=None, strict=True, ge=0, le=MAX_SAFE_INTEGER)
     after_amount: int | None = Field(default=None, strict=True, ge=0, le=MAX_SAFE_INTEGER)
+    # Authoritative rejection snapshot (never inferred from a later balance).
+    confirmed_amount: int | None = Field(default=None, strict=True, ge=0, le=MAX_SAFE_INTEGER)
+    target_observed_at: str | None = None
 
 
 class SafeStockWriter(Protocol):
@@ -96,6 +111,8 @@ MESSAGES = {
     "upstream_denied": "上游拒绝本次操作，未执行，请联系维护者",
     "target_unavailable": "无法核实目标记录，本次未发送数量变更",
     "quantity_overflow": "数量超出安全整数范围，本次未执行",
+    "location_full": "该库存位置已标记为已满，本次未执行，请更换库存位置后重试",
+    "operation_conflict": "同一操作标识已用于不同库存命令，本次未执行",
 }
 
 
@@ -135,11 +152,20 @@ def apply_receipt(result: StockMovementResult, receipt: StockWriteReceipt) -> St
           or (receipt.before_amount is not None and receipt.after_amount is not None
               and receipt.before_amount != receipt.after_amount)):
         raise ValueError("inconsistent rejection")
-    return result.model_copy(update={
+    updates = {
         "status": receipt.status, "code": receipt.code, "message": MESSAGES[receipt.code],
         "updated_at": now(), "location": receipt.location,
         "before_amount": receipt.before_amount, "after_amount": receipt.after_amount,
-    })
+    }
+    if receipt.status == "rejected":
+        if receipt.confirmed_amount is not None:
+            updates["confirmed_amount"] = receipt.confirmed_amount
+        elif (receipt.code == "insufficient_stock" and receipt.before_amount is not None
+              and receipt.after_amount == receipt.before_amount):
+            updates["confirmed_amount"] = receipt.before_amount
+        if receipt.target_observed_at:
+            updates["target_observed_at"] = receipt.target_observed_at
+    return result.model_copy(update=updates)
 
 
 class StockJournal:
@@ -210,6 +236,13 @@ class StockJournal:
                 "SELECT result FROM stock_operations WHERE part_id=? AND status='pending' ORDER BY operation_id",
                 (part_id,))]
 
+    def history(self, limit: int = 200) -> list[StockMovementResult]:
+        with self.connect() as db:
+            rows = db.execute("SELECT result FROM stock_operations").fetchall()
+        results = [StockMovementResult.model_validate_json(row[0]) for row in rows]
+        results.sort(key=lambda item: datetime.fromisoformat(item.updated_at), reverse=True)
+        return results[:max(1, min(limit, 200))]
+
     def claim(self, part_id: int, command: StockMovementCommand) -> tuple[StockMovementResult, bool]:
         body = canonical_command(part_id, command)
         with self.connect() as db:
@@ -277,7 +310,7 @@ class StockMovementService:
         valid_path = bool(path and path != ":memory:" and Path(path).is_absolute())
         if valid_path and Path(path).is_file():
             self.journal = StockJournal(path)
-        # No actual writer ships in this repo. A boolean cannot manufacture evidence.
+        # A boolean alone cannot install or validate a writer.
         if not settings.stock_write_enabled or writer is None:
             return
         if not isinstance(getattr(writer, "capabilities", None), VerifiedStockCapabilities):
@@ -320,6 +353,9 @@ class StockMovementService:
 
     def pending_operations(self, part_id: int) -> list[StockMovementResult]:
         return self.journal.pending_operations(part_id) if self.journal else []
+
+    def history(self, limit: int = 200) -> list[StockMovementResult]:
+        return self.journal.history(limit) if self.journal else []
 
     async def reconcile(self, operation_id: str) -> StockMovementResult:
         result = self.get(operation_id)

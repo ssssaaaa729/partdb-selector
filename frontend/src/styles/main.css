@@ -2045,19 +2045,16 @@ a {
   }
 }
 
-.stock-stale {
-  margin-top: 8px;
-  max-width: 260px;
-  color: #9a5b24;
-  font-size: 11px;
-  line-height: 1.5;
+.stock-success-notification {
+  border-left-color: #2e9b62;
 }
-.stock-stale button {
-  margin-left: 6px;
-  border: 0;
-  background: transparent;
-  color: inherit;
-  cursor: pointer;
-  text-decoration: underline;
+
+.stock-success-message {
+  line-height: 1.65;
 }
-.stock-stale button:disabled { opacity: .55; cursor: wait; }
+
+.stock-success-message__hint {
+  margin-top: 4px;
+  color: #6b7d8a;
+  font-size: 12px;
+}
