@@ -155,7 +155,7 @@ docker compose up -d --build
 | `SELECTOR_BASIC_USER` / `SELECTOR_BASIC_PASSWORD` | — | Basic 模式下的访问账号/口令 |
 | `SELECTOR_REQUEST_TIMEOUT` | `12` | 单次 Part-DB 请求超时（秒） |
 | `SELECTOR_REQUEST_RETRIES` | `2` | 网络/5xx 重试次数 |
-| `SELECTOR_UPSTREAM_CONCURRENCY` | `8` | 参数补读并发度 |
+| `SELECTOR_UPSTREAM_CONCURRENCY` | `8` | 每批只读请求的并发上限：参数补读、搜索库存回查、库存记录单位核验 |
 | `SELECTOR_CACHE_TTL_SECONDS` | `60` | 服务端快照缓存秒数 |
 | `SELECTOR_ENABLE_DOCS` | `false` | 是否开放 FastAPI /docs（默认关闭） |
 | `SELECTOR_LOG_LEVEL` | `INFO` | 服务端日志级别；不记录令牌/请求头 |

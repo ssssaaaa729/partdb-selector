@@ -102,7 +102,7 @@ class ControlledAtomicWriter:
 
 
 @contextmanager
-def command_site(monkeypatch, tmp_path, writer=None, *, enabled=True, auth_mode="proxy"):
+def command_site(monkeypatch, tmp_path, writer=None, *, enabled=True, auth_mode="proxy", upstream_concurrency=8):
     writer = writer or ControlledAtomicWriter()
 
     async def source(request):
@@ -129,7 +129,8 @@ def command_site(monkeypatch, tmp_path, writer=None, *, enabled=True, auth_mode=
                         basic_auth_user="lab", basic_auth_password="secret",
                         partdb_base_url="https://test-partdb.invalid", partdb_readonly_token="synthetic-read-secret",
                         stock_write_enabled=enabled, stock_journal_path=str(tmp_path / "operations.sqlite3"),
-                        stock_public_origin="https://selector.test", request_retries=0)
+                        stock_public_origin="https://selector.test", request_retries=0,
+                        upstream_concurrency=upstream_concurrency)
     app = main.create_app(settings, stock_writer=writer)
     with TestClient(app) as client:
         yield client, writer, app
@@ -360,3 +361,31 @@ def test_return_cannot_overflow_safe_integer_balance(monkeypatch, tmp_path):
         result = post(client, command(direction="return", quantity=1)).json()
         assert (result["status"], result["code"]) == ("rejected", "quantity_overflow")
         assert not writer.calls
+
+
+def test_stock_receipt_reads_record_units_with_bounded_overlap(monkeypatch, tmp_path):
+    writer = ControlledAtomicWriter()
+    active = peak = 0
+
+    async def read_target(record_id):
+        nonlocal active, peak
+        active += 1
+        peak = max(peak, active)
+        try:
+            await asyncio.sleep(0.04)
+            if record_id == 502:
+                raise TimeoutError("unavailable unit")
+            return writer.targets[record_id]
+        finally:
+            active -= 1
+
+    writer.read_target = read_target
+    with command_site(monkeypatch, tmp_path, writer, upstream_concurrency=2) as (client, _, _):
+        result = post(client, command(quantity=2)).json()
+    assert result["status"] == "succeeded"
+    assert result["after_amount"] == 6
+    assert len(writer.calls) == 1
+    assert {row["record_id"]: row["quantity_unit"] for row in result["stock"]["stock_by_location"]} == {
+        501: "piece", 502: "unverified", 503: "piece",
+    }
+    assert peak == 2

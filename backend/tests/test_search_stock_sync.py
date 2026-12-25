@@ -1,5 +1,6 @@
 """07: full search API + controlled 05 writes; never a production Part-DB proof."""
 import asyncio
+import asyncio
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from copy import deepcopy
@@ -16,7 +17,7 @@ from test_stock_movements import ControlledAtomicWriter, command, post
 
 
 @contextmanager
-def search_site(monkeypatch, tmp_path):
+def search_site(monkeypatch, tmp_path, *, upstream_concurrency=8):
     writer = ControlledAtomicWriter()
     writer.targets.pop(503)  # 77 is counted; 99 is mixed, including counted zero.
     writer.change(502, amount=0)
@@ -40,6 +41,8 @@ def search_site(monkeypatch, tmp_path):
         if path == "/api/info":
             return httpx.Response(200, json={"version": "test-only"})
         if path.startswith("/api/parts/"):
+            if probe := state.get("stock_read_probe"):
+                await probe()
             if writer.http_read_fail:
                 return httpx.Response(503)
             return httpx.Response(200, json=raw(int(path.rsplit("/", 1)[1])))
@@ -63,7 +66,8 @@ def search_site(monkeypatch, tmp_path):
     settings = Settings(_env_file=None, demo_mode=False, auth_mode="proxy",
                         partdb_base_url="https://test-partdb.invalid", partdb_readonly_token="test-only",
                         stock_write_enabled=True, stock_public_origin="https://selector.test",
-                        stock_journal_path=str(tmp_path / "journal.sqlite3"), request_retries=0)
+                        stock_journal_path=str(tmp_path / "journal.sqlite3"), request_retries=0,
+                        upstream_concurrency=upstream_concurrency)
     app = main.create_app(settings, stock_writer=writer)
     with TestClient(app) as client:
         yield client, writer, state, app.state.service
@@ -172,3 +176,26 @@ def test_reliable_read_can_change_counting_mode_without_using_amount_order(monke
         writer.change(501, amount=0, mode="counted")
         client.get("/api/parts/77/stock")
         assert [p["id"] for p in search(client, page_size=50)["items"]] == [88, 99]
+
+
+def test_search_revalidates_with_bounded_overlap_before_stock_sorting(monkeypatch, tmp_path):
+    with search_site(monkeypatch, tmp_path, upstream_concurrency=2) as (client, writer, state, _):
+        for pid in (77, 88, 99):
+            assert client.get(f"/api/parts/{pid}/stock").status_code == 200
+        writer.change(501, amount=20)
+        active = peak = reads = 0
+
+        async def slow_read():
+            nonlocal active, peak, reads
+            reads += 1
+            active += 1
+            peak = max(peak, active)
+            try:
+                await asyncio.sleep(0.04)
+            finally:
+                active -= 1
+
+        state["stock_read_probe"] = slow_read
+        result = search(client)
+        assert (result["total"], result["items"][0]["id"], result["items"][0]["stock"]) == (3, 77, 20)
+        assert (reads, peak) == (3, 2)

@@ -7,7 +7,7 @@ import AppLoading from '../components/AppLoading.vue';
 import PartCard from '../components/PartCard.vue';
 import SearchFilters from '../components/SearchFilters.vue';
 import { api } from '../api';
-import { loadMeta, metaState } from '../stores/meta';
+import { metaState } from '../stores/meta';
 import { useCompare } from '../stores/compare';
 import { cachedSearch, readSearchQuery, saveSearch, searchKey, searchQuery } from '../stores/search';
 import type { SearchState, SortKey } from '../stores/search';
@@ -49,7 +49,7 @@ let loadedFilterCategory: number | null | undefined;
 
 const noInventory = computed(() => {
   const meta = metaState.data;
-  return !!meta && !meta.demo_mode && meta.counts.parts === 0;
+  return !!meta?.available && !meta.demo_mode && meta.counts.parts === 0;
 });
 function state(): SearchState {
   return { q: searchInput.value, category: selectedCategoryId.value, footprint: selectedFootprintId.value,
@@ -180,24 +180,20 @@ async function restoreRoute(restoreScroll = false): Promise<void> {
     total.value = cached.response.total;
     lastResponse.value = { ...cached.response, items: items.value, stale: true };
   }
-  try {
-    if (!await loadFilters() || !active || navigation !== navigationSequence) return;
-    await runSearch(false);
-  } catch (err) {
-    if (active && navigation === navigationSequence) error.value = errorMessage(err);
-  }
-  if (!active || navigation !== navigationSequence) return;
-  // Wait for both v-if initialization and refreshed pagination/cards to render.
+  // Render controls and any cached cards while the initial search is in flight.
   initializing.value = false;
+  const search = runSearch(false);
+  const request = requestSequence;
   await nextTick();
-  await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
-  if (active && navigation === navigationSequence) {
-    window.scrollTo({ top: restoreScroll ? cached?.scrollTop || 0 : 0 });
+  if (active && navigation === navigationSequence && request === requestSequence) {
+    window.scrollTo({ top: restoreScroll ? cached?.scrollTop ?? 0 : 0 });
   }
+  await search;
 }
 async function loadInitial(): Promise<void> {
   initializing.value = true;
   initError.value = '';
+  error.value = '';
   // Metadata can fail too: retain the previous result before making any requests.
   const initial = readSearchQuery(route.query);
   const cached = cachedSearch(searchKey(initial));
@@ -217,7 +213,7 @@ async function loadInitial(): Promise<void> {
   }
   try {
     const [categoryData, footprintData] = await Promise.all([
-      api.getCategories(), api.getFootprints(), loadMeta().catch(() => null),
+      api.getCategories(), api.getFootprints(),
     ]);
     if (!active) return;
     categories.value = categoryData;
@@ -230,9 +226,9 @@ async function loadInitial(): Promise<void> {
       else initError.value = errorMessage(err);
     }
   } finally {
-    if (active) {
+    if (active && initializing.value) {
       initializing.value = false;
-      if (error.value && cached) {
+      if (cached) {
         await nextTick();
         if (active) window.scrollTo({ top: cached.scrollTop });
       }
@@ -294,8 +290,8 @@ onMounted(loadInitial);
 </script>
 
 <template>
-  <div v-if="initializing" class="page-state">
-    <AppLoading label="正在读取分类与器件数据…" />
+  <div v-if="initializing && !lastResponse" class="page-state">
+    <AppLoading label="正在读取分类与封装…" />
   </div>
 
   <div v-else-if="initError" class="page-state page-state--error">
@@ -319,7 +315,7 @@ onMounted(loadInitial);
       </router-link>
     </div>
 
-    <form class="search-bar" @submit.prevent="submitSearch">
+    <form class="search-bar" :inert="initializing || undefined" @submit.prevent="submitSearch">
       <el-input
         v-model="searchInput"
         size="large"
@@ -334,7 +330,7 @@ onMounted(loadInitial);
     </form>
 
     <div class="search-layout">
-      <aside class="search-sidebar">
+      <aside class="search-sidebar" :inert="initializing || undefined">
         <SearchFilters
           :categories="categories"
           :footprints="footprints"
@@ -355,8 +351,8 @@ onMounted(loadInitial);
 
       <section class="search-results">
         <div class="results-toolbar">
-          <span class="muted">共 <strong>{{ total }}</strong> 个结果</span>
-          <div class="results-toolbar__right">
+          <span class="muted"><template v-if="lastResponse">共 <strong>{{ total }}</strong> 个结果</template></span>
+          <div class="results-toolbar__right" :inert="initializing || undefined">
             <span class="muted small" title="混合库存按已计数部分排序">排序（已计数部分优先）</span>
             <el-select v-model="sort" size="small" class="sort-select" @change="handleSortChange">
               <el-option label="名称" value="name" />
@@ -370,7 +366,10 @@ onMounted(loadInitial);
         <div v-if="lastResponse?.stale || (error && lastResponse)" class="inline-banner" role="status">
           库存最后更新：{{ lastResponse?.source_loaded_at ? new Date(lastResponse.source_loaded_at).toLocaleString('zh-CN') : '暂无记录' }}
         </div>
-        <p v-if="loading && lastResponse" class="muted" role="status">正在同步库存与搜索结果…</p>
+        <p v-if="(loading || initializing) && lastResponse" class="muted" role="status">正在同步库存与搜索结果…</p>
+        <p v-else-if="error && lastResponse" class="muted" role="status">
+          {{ error }} <button type="button" class="text-button" @click="retrySearch">重试</button>
+        </p>
 
         <div v-if="loading && !lastResponse" class="results-state">
           <AppLoading compact label="正在从 Part-DB 读取器件…" />
@@ -403,7 +402,7 @@ onMounted(loadInitial);
           <div class="part-list">
             <PartCard v-for="part in items" :key="part.id" :part="part" />
           </div>
-          <div v-if="total > 0" class="pagination-row">
+          <div v-if="total > 0" class="pagination-row" :inert="initializing || undefined">
             <el-pagination
               background
               layout="sizes, prev, pager, next"

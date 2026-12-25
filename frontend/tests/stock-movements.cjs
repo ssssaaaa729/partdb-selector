@@ -134,12 +134,12 @@ test('取用成功后主动刷新、显示绿色成功通知十秒并在历史�
     assert.deepEqual({ ...state.requests[0], operation_id: 'ID' }, {
       operation_id: 'ID', record_id: 501, direction: 'take', quantity: 2,
     });
-    assert.ok(state.stockReads > readsBefore, 'success must trigger a fresh stock read');
     assert.equal(await page.evaluate(() => window.__selectorSessionSentinel), 'keep-session');
     assert.equal(await page.evaluate(() => sessionStorage.getItem('selector-login-sentinel')), 'keep-login');
     assert.equal(await page.locator('.stock-operation-recovery').count(), 0);
 
     await page.clock.runFor(10_500);
+    assert.equal(state.stockReads - readsBefore, 1, '只由返回后的详情页发起一次库存刷新');
     assert.equal(await notice.count(), 0);
 
     await page.getByRole('link', { name: '历史记录', exact: true }).click();
